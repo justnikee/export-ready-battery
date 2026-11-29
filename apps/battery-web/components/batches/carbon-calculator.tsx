@@ -452,7 +452,7 @@ export function CarbonCalculator({ batchId, chemistry, capacity, weight, existin
  <div className="text-2xl text-blue-500">{result.per_kwh_kg_co2e.toFixed(2)} <span className="text-sm font-normal">kg CO₂e / kWh</span></div>
  </div>
  <div className="p-4 bg-amber-500/10 rounded-lg">
- <div className="text-xs text-amber-600 uppercase tracking-wider mb-1">Performance Class</div>
+ <div className="text-xs text-amber-600 uppercase tracking-wider mb-1">Internal screening band</div>
  <div className="text-2xl text-amber-600">{result.carbon_class} <span className="text-sm font-normal">/ G</span></div>
  </div>
  </div>
@@ -484,8 +484,8 @@ export function CarbonCalculator({ batchId, chemistry, capacity, weight, existin
  <div className="flex items-start gap-2">
  <Info className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
  <div>
- <div className="text-xs text-muted-foreground uppercase tracking-wider font-medium mb-1">Declaration</div>
- <p className="text-sm text-foreground leading-relaxed">{result.declaration_text}</p>
+ <div className="text-xs text-muted-foreground uppercase tracking-wider font-medium mb-1">Screening estimate</div>
+ <p className="text-sm text-foreground leading-relaxed">{result.methodology === "SCREENING_ESTIMATE" ? result.declaration_text : "Historical estimate based on the recorded calculation inputs and factors."}</p>
  <p className="text-xs text-muted-foreground mt-2">Methodology: {result.methodology} · Calculated: {new Date(result.calculation_date).toLocaleDateString()}</p>
  </div>
  </div>
