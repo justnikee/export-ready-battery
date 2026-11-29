@@ -1,49 +1,62 @@
 import type { Metadata } from "next";
-import { Mona_Sans, Space_Grotesk, DM_Sans, DM_Mono, Barlow_Condensed, Plus_Jakarta_Sans } from "next/font/google";
+import localFont from "next/font/local";
 import { Toaster } from "sonner";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
 import MotionProvider from "@/components/motion-provider";
 import "./globals.css";
 
-const monaSans = Mona_Sans({
-  subsets: ["latin"],
+const monaSans = localFont({
+  src: "./fonts/mona-sans-200-900.woff2",
+  weight: "200 900",
   variable: "--font-mona-sans",
   display: "swap",
 });
 
-const spaceGrotesk = Space_Grotesk({
-  subsets: ["latin"],
+const spaceGrotesk = localFont({
+  src: "./fonts/space-grotesk-300-700.woff2",
+  weight: "300 700",
   variable: "--font-space-grotesk",
   display: "swap",
-  weight: ["300", "400", "500", "600", "700"],
+  preload: false,
 });
 
-const suisseEquiv = Plus_Jakarta_Sans({
-  subsets: ["latin"],
+const suisseEquiv = localFont({
+  src: "./fonts/plus-jakarta-sans-400-800.woff2",
+  weight: "400 800",
   variable: "--font-suisse",
   display: "swap",
-  weight: ["400", "500", "600", "700", "800"],
 });
 
-const dmSans = DM_Sans({
-  subsets: ["latin"],
+const dmSans = localFont({
+  src: "./fonts/dm-sans-400-700.woff2",
+  weight: "400 700",
   variable: "--font-dm-sans",
   display: "swap",
-  weight: ["400", "500", "600", "700"],
+  preload: false,
 });
 
-const dmMono = DM_Mono({
-  subsets: ["latin"],
+const dmMono = localFont({
+  src: [
+    { path: "./fonts/dm-mono-400.woff2", weight: "400" },
+    { path: "./fonts/dm-mono-500.woff2", weight: "500" },
+  ],
   variable: "--font-dm-mono",
   display: "swap",
-  weight: ["400", "500"],
+  preload: false,
 });
 
-const barlowCondensed = Barlow_Condensed({
-  subsets: ["latin"],
+const barlowCondensed = localFont({
+  src: [
+    { path: "./fonts/barlow-condensed-400.woff2", weight: "400" },
+    { path: "./fonts/barlow-condensed-500.woff2", weight: "500" },
+    { path: "./fonts/barlow-condensed-600.woff2", weight: "600" },
+    { path: "./fonts/barlow-condensed-700.woff2", weight: "700" },
+    { path: "./fonts/barlow-condensed-800.woff2", weight: "800" },
+    { path: "./fonts/barlow-condensed-900.woff2", weight: "900" },
+  ],
   variable: "--font-barlow-condensed",
   display: "swap",
-  weight: ["400", "500", "600", "700", "800", "900"],
+  preload: false,
 });
 
 export const metadata: Metadata = {
