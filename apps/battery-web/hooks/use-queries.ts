@@ -23,6 +23,7 @@ export const queryKeys = {
     analytics: {
         overview: (tenantId: string) => ['analytics', 'overview', tenantId] as const,
         gapsByRegulation: (tenantId: string) => ['analytics', 'gaps', tenantId] as const,
+        eprLedger: (tenantId: string) => ["analytics", "epr-ledger", tenantId] as const,
         actionFeed: (tenantId: string) => ['analytics', 'action-feed', tenantId] as const,
         dgftValue: (tenantId: string) => ['analytics', 'dgft-value', tenantId] as const,
     },

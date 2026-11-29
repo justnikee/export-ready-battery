@@ -76,6 +76,7 @@ export function BatchActions({
         <Button
           variant="outline"
           size="icon"
+          aria-label="Batch actions"
           className="border-border text-foreground hover:bg-muted"
         >
           <MoreHorizontal className="h-4 w-4" />

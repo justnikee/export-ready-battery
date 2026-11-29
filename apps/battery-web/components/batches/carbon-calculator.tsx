@@ -28,6 +28,7 @@ interface CarbonBreakdown {
  cell_production_kg_co2e: number
  cell_energy_kg_co2e: number
  assembly_kg_co2e: number
+ eol_recycling_kg_co2e?: number
  transport_kg_co2e: number
 }
 
@@ -244,7 +245,7 @@ export function CarbonCalculator({ batchId, chemistry, capacity, weight, existin
  try {
  await api.post(`/batches/${targetBatchId}/carbon`, result)
  toast.success("Carbon footprint saved to batch", {
- description: `Class ${result.carbon_class} · This result will be used for EU compliance declarations.`,
+ description: `Internal band ${result.carbon_class} · screening estimate, not a PEFCR Art. 7 declaration.`,
  })
  onResultSaved?.()
  } catch (error: unknown) {
@@ -266,6 +267,7 @@ export function CarbonCalculator({ batchId, chemistry, capacity, weight, existin
  { label: "Cell Production", value: result.breakdown.cell_production_kg_co2e, color: "bg-blue-500/100", icon: Atom },
  { label: "Cell Energy", value: result.breakdown.cell_energy_kg_co2e, color: "bg-cyan-500", icon: Zap },
  { label: "Assembly", value: result.breakdown.assembly_kg_co2e, color: "bg-amber-500/100", icon: Factory },
+ ...(result.breakdown.eol_recycling_kg_co2e !== undefined ? [{ label: "End-of-life recycling", value: result.breakdown.eol_recycling_kg_co2e, color: "bg-green-500", icon: Factory }] : []),
  { label: "Transport", value: result.breakdown.transport_kg_co2e, color: "bg-rose-500", icon: Truck },
  ] : []
 
@@ -292,7 +294,7 @@ export function CarbonCalculator({ batchId, chemistry, capacity, weight, existin
  </Button>
  </div>
  <CardDescription className="text-muted-foreground">
- EU Battery Regulation 2023/1542 Article 7 — JRC methodology carbon footprint declaration
+ Screening estimate for pack carbon. Not PEFCR, not an Article 7 declaration, not a Commission class.
  </CardDescription>
  </CardHeader>
 

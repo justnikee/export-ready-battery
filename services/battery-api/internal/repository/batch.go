@@ -17,7 +17,10 @@ import (
 // CreateBatchRequest contains all parameters for creating a batch.
 // Battery-specific fields (CellSource, HSNCode, BISNumber, etc.) are stored
 // inside Specs JSONB — do not set them as top-level fields.
+var ErrReleasedRevisionRequired = errors.New("select a released model revision from this workspace")
+
 type CreateBatchRequest struct {
+	ModelRevisionID  *uuid.UUID
 	TenantID         uuid.UUID
 	BatchName        string
 	ModelName        string
@@ -67,6 +70,7 @@ func (r *Repository) CreateBatch(ctx context.Context, req CreateBatchRequest) (*
 		TenantID:                    req.TenantID,
 		BatchName:                   req.BatchName,
 		ModelName:                   req.ModelName,
+		ModelRevisionID:             req.ModelRevisionID,
 		Specs:                       specs,
 		CreatedAt:                   time.Now(),
 		ProductType:                 productType,
@@ -101,8 +105,8 @@ func (r *Repository) CreateBatch(ctx context.Context, req CreateBatchRequest) (*
 		 carbon_footprint_result,
 		 product_type, schema_version,
 		 ce_marking, carbon_performance_class, removable_and_replaceable, notified_body_number, declaration_of_conformity_path,
-		 gtin)
-		VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16, $17, $18, $19, $20, $21)`
+		 gtin, model_revision_id)
+		VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16, $17, $18, $19, $20, $21, $22)`
 
 	_, err = r.db.Pool.Exec(ctx, query,
 		batch.ID,
@@ -125,9 +129,13 @@ func (r *Repository) CreateBatch(ctx context.Context, req CreateBatchRequest) (*
 		batch.RemovableAndReplaceable,
 		batch.NotifiedBodyNumber,
 		batch.DeclarationOfConformityPath,
-		batch.GTIN,
+		batch.GTIN, batch.ModelRevisionID,
 	)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.ConstraintName == "batch_released_revision" {
+			return nil, ErrReleasedRevisionRequired
+		}
 		return nil, fmt.Errorf("failed to create batch: %w", err)
 	}
 
@@ -137,12 +145,16 @@ func (r *Repository) CreateBatch(ctx context.Context, req CreateBatchRequest) (*
 // GetBatch retrieves a batch by ID with all dual-mode fields
 // SECURITY: Requires tenantID to prevent IDOR attacks
 func (r *Repository) GetBatch(ctx context.Context, id uuid.UUID, tenantID uuid.UUID) (*models.Batch, error) {
+	return getBatch(ctx, r.db.Pool, id, tenantID)
+}
+
+func getBatch(ctx context.Context, q rowQuerier, id, tenantID uuid.UUID) (*models.Batch, error) {
 	batch := &models.Batch{}
 	var specsJSON []byte
 	var marketRegion string
 	var manufacturingStart, manufacturingEnd *time.Time
 
-	query := `SELECT b.id, b.tenant_id, b.batch_name, b.model_name, b.specs, b.created_at,
+	query := `SELECT b.id, b.tenant_id, b.batch_name, b.model_name, b.model_revision_id, b.specs, b.created_at,
 	          COALESCE(b.status, 'DRAFT') as status,
 	          COALESCE(b.market_region, 'GLOBAL') as market_region,
 	          COALESCE(b.pli_compliant, false),
@@ -167,11 +179,11 @@ func (r *Repository) GetBatch(ctx context.Context, id uuid.UUID, tenantID uuid.U
 	          GROUP BY b.id`
 
 	var productType string
-	err := r.db.Pool.QueryRow(ctx, query, id, tenantID).Scan(
+	err := q.QueryRow(ctx, query, id, tenantID).Scan(
 		&batch.ID,
 		&batch.TenantID,
 		&batch.BatchName,
-		&batch.ModelName,
+		&batch.ModelName, &batch.ModelRevisionID,
 		&specsJSON,
 		&batch.CreatedAt,
 		&batch.Status,
@@ -249,7 +261,7 @@ func (r *Repository) ListBatchesFiltered(ctx context.Context, tenantID uuid.UUID
 		return nil, 0, fmt.Errorf("failed to count batches: %w", err)
 	}
 
-	query := `SELECT b.id, b.tenant_id, b.batch_name, b.model_name, b.specs, b.created_at,
+	query := `SELECT b.id, b.tenant_id, b.batch_name, b.model_name, b.model_revision_id, b.specs, b.created_at,
 	          COALESCE(b.status, 'DRAFT') as status,
 	          COALESCE(b.market_region::text, 'GLOBAL') as market_region,
 	          COALESCE(b.pli_compliant, false),
@@ -277,7 +289,7 @@ func (r *Repository) ListBatchesFiltered(ctx context.Context, tenantID uuid.UUID
 	                 OR b.id::text ILIKE '%' || $6 || '%')
 	            AND (cardinality($7::text[]) = 0
 	                 OR COALESCE(b.market_region::text, 'GLOBAL') = ANY($7::text[]))
-	          GROUP BY b.id, b.tenant_id, b.batch_name, b.model_name, b.specs, b.created_at, b.status,
+	          GROUP BY b.id, b.tenant_id, b.batch_name, b.model_name, b.model_revision_id, b.specs, b.created_at, b.status,
 	                   b.market_region, b.pli_compliant, b.domestic_value_add,
 	                   b.manufacturing_start_date, b.manufacturing_end_date,
 	                   b.carbon_footprint_result, b.product_type, b.schema_version, b.compliance_score, b.compliance_gaps,
@@ -304,7 +316,7 @@ func (r *Repository) ListBatchesFiltered(ctx context.Context, tenantID uuid.UUID
 			&batch.ID,
 			&batch.TenantID,
 			&batch.BatchName,
-			&batch.ModelName,
+			&batch.ModelName, &batch.ModelRevisionID,
 			&specsJSON,
 			&batch.CreatedAt,
 			&batch.Status,
@@ -397,7 +409,7 @@ func (r *Repository) ListAllBatches(ctx context.Context, productType models.Prod
 		limit = 2000
 	}
 
-	query := `SELECT b.id, b.tenant_id, b.batch_name, b.model_name, b.specs, b.created_at,
+	query := `SELECT b.id, b.tenant_id, b.batch_name, b.model_name, b.model_revision_id, b.specs, b.created_at,
 			  COALESCE(b.status, 'DRAFT') as status,
 			  COALESCE(b.market_region::text, 'GLOBAL') as market_region,
 			  COALESCE(b.pli_compliant, false),
@@ -438,7 +450,7 @@ func (r *Repository) ListAllBatches(ctx context.Context, productType models.Prod
 			&batch.ID,
 			&batch.TenantID,
 			&batch.BatchName,
-			&batch.ModelName,
+			&batch.ModelName, &batch.ModelRevisionID,
 			&specsJSON,
 			&batch.CreatedAt,
 			&batch.Status,

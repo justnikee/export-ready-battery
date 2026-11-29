@@ -17,17 +17,18 @@ import {
   Activity,
   Sparkles,
 } from "lucide-react";
-import { useAuth } from "@/context/auth-context";
+import { useEffect, useState } from "react";
+import { previewBatchActivation } from "@/lib/api/batches";
 import Link from "next/link";
 import { AiBadge } from "@/components/batches/batch-form-steps/ai-badge";
 import { calculateEstimatedDVA, type BatchFormData } from "@/components/batches/batch-form-schema";
 import { batchCompletionChecks, completionBandLabel } from "@/lib/batch-completion";
 import { CompletionRing } from "@/components/batches/wizard/completion-ring";
 import {
-  getActivationBlockers,
+
   formatBlockerLabel,
   isProfileBlocker,
-  type ActivationBatchInput,
+
 } from "@/lib/activation-blockers";
 import { isCarbonResultCurrent } from "@/lib/carbon";
 
@@ -131,12 +132,13 @@ function Row({
 }
 
 interface StepReviewProps {
+  buildPayload: (values: BatchFormData) => Record<string, unknown>;
   onJumpToStep: (step: number) => void;
   aiFilledFields?: Set<string>;
   iecError?: boolean;
 }
 
-export function StepReview({ onJumpToStep, aiFilledFields, iecError }: StepReviewProps) {
+export function StepReview({ buildPayload, onJumpToStep, aiFilledFields, iecError }: StepReviewProps) {
   const filledByAi = aiFilledFields ?? new Set<string>();
   const {
     register,
@@ -144,61 +146,30 @@ export function StepReview({ onJumpToStep, aiFilledFields, iecError }: StepRevie
     watch,
     setValue,
   } = useFormContext<BatchFormData>();
-  const { user } = useAuth();
+
 
   const values = watch();
   const isEUMode = values.marketRegion === "EU";
   const isIndiaMode = values.marketRegion === "INDIA";
   const hasErrors = Object.keys(errors).length > 0;
 
-  // Activation readiness — runs the SAME gate the detail page and backend use
-  // (lib/activation-blockers), but against this form, so the user sees what will
-  // block activation BEFORE creating the draft instead of discovering it later.
-  const activationInput: ActivationBatchInput = (() => {
-    let dva = 0;
-    if (values.cellSource === "DOMESTIC") {
-      if (values.dvaSource === "AUDITED") {
-        dva = parseFloat(values.auditedDva) || 0;
-      } else {
-        dva = calculateEstimatedDVA(values);
-      }
-    }
-    return {
-      model_name: values.modelName,
-      market_region: values.marketRegion,
-      manufacturing_start_date: values.manufacturingStartDate || null,
-      manufacturing_end_date: values.manufacturingEndDate || null,
-      pli_compliant: values.pliCompliant,
-      domestic_value_add: dva,
-      carbon_footprint_result: isCarbonResultCurrent(values)
-        ? values.carbonFootprintResult
-        : null,
-      specs: {
-        chemistry: values.chemistry,
-        capacity: values.capacity,
-        cell_source: values.cellSource || undefined,
-        certifications: values.certifications,
-        battery_category: values.batteryCategory || undefined,
-        bill_of_entry_no: values.billOfEntryNo,
-        country_of_origin:
-          values.cellSource === "IMPORTED" ? values.cellCountryOfOrigin : values.countryOfOrigin,
-        customs_date: values.customsDate,
-        bis_certificate_issue_date: values.bisCertificateIssueDate,
-        un38_3_test_date: values.un383TestDate,
-        iec_62133_test_date: values.iec62133TestDate,
-        msds_issue_date: values.msdsIssueDate,
-        material_composition: values.materialComposition,
-        hazardous_substances: { declaration: values.hazardousDeclaration },
-        expected_lifetime_cycles: values.expectedLifetime ? parseInt(values.expectedLifetime) : 0,
-        warranty_months: values.warrantyMonths ? parseInt(values.warrantyMonths) : 0,
-        carbon_footprint: values.carbonFootprint,
-      },
-    };
-  })();
-  const activation = getActivationBlockers(activationInput, user);
+  const payload = JSON.stringify(buildPayload(values));
+  const [assessment, setAssessment] = useState<{payload: string; result?: Awaited<ReturnType<typeof previewBatchActivation>>}>();
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      previewBatchActivation(JSON.parse(payload), controller.signal)
+        .then(result => { if (!controller.signal.aborted) setAssessment({payload, result}); })
+        .catch(() => { if (!controller.signal.aborted) setAssessment({payload}); });
+    }, 200);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [payload]);
+  const current = assessment?.payload === payload ? assessment : undefined;
+  const result = current?.result;
+  const activation = {blocking: [...(result?.missing ?? []), ...(result?.errors ?? [])], warnings: result?.warnings ?? []};
   const activationDataBlockers = activation.blocking.filter((b) => !isProfileBlocker(b));
   const activationProfileBlockers = activation.blocking.filter((b) => isProfileBlocker(b));
-  const canActivateNow = activation.blocking.length === 0;
+  const canActivateNow = result?.valid === true;
 
   // Batch-form completion ring — distinct from profileReadiness() (which tracks the
   // tenant's company-level certifications, not this batch's own field values).
@@ -280,13 +251,13 @@ export function StepReview({ onJumpToStep, aiFilledFields, iecError }: StepRevie
           )}
           <div className="flex-1 min-w-0">
             <div className="text-sm font-semibold text-foreground">
-              {canActivateNow
+              {!current ? "Checking activation requirements…" : !result ? "Activation assessment unavailable" : canActivateNow
                 ? "Ready to activate right after creating"
                 : `${activation.blocking.length} item${activation.blocking.length > 1 ? "s" : ""} needed before activation`}
             </div>
             <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
               Creating saves this as a <span className="font-semibold text-foreground bg-muted/40 px-1 py-0.5 rounded">draft</span>. To
-              generate passports &amp; exports you&apos;ll <span className="font-semibold text-foreground bg-muted/40 px-1 py-0.5 rounded">activate</span> it
+              publish passports and download production labels you&apos;ll <span className="font-semibold text-foreground bg-muted/40 px-1 py-0.5 rounded">activate</span> it
               — which uses <span className="font-semibold text-emerald-500">1 credit per passport</span> and requires the items below.
             </p>
           </div>

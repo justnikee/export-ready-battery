@@ -19,9 +19,10 @@ import api from "@/lib/api";
 import { toast } from "sonner";
 import { PlusCircle, ChevronLeft, ChevronRight, Check } from "lucide-react";
 import { uploadStagingComplianceDoc } from "@/lib/api/compliance-docs";
-import { useTemplates, type Template } from "@/hooks/use-queries";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys, useTemplates, type Template } from "@/hooks/use-queries";
 import { useBatchValidation } from "@/hooks/use-batch-validation";
-import { mapBackendFieldToFormPath } from "@/lib/batch-error-mapper";
+import { mapBackendFieldToFormPath, describeBatchCreationError, type BatchCreationError } from "@/lib/batch-error-mapper";
 import {
   batchFormSchema,
   defaultBatchFormValues,
@@ -96,6 +97,7 @@ const STEP_DESC_KEYS: Record<string, string> = {
 
 export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const router = useRouter();
   const pathname = usePathname();
   const { t } = useLocale();
@@ -247,6 +249,7 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
       tenant_id: userCtx.tenant_id,
       batch_name: data.batchName,
       model_name: data.modelName,
+      model_revision_id: data.modelRevisionId || undefined,
       manufacturing_start_date: data.manufacturingStartDate || undefined,
       manufacturing_end_date: data.manufacturingEndDate || undefined,
       market_region: data.marketRegion,
@@ -322,6 +325,52 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
         payload.country_of_origin = data.cellCountryOfOrigin;
         payload.customs_date = data.customsDate;
       }
+    }
+
+    // Add material composition
+    const materialPayload: Record<string, number | undefined> = {
+      cobalt_pct: data.materialComposition.cobalt ? parseFloat(data.materialComposition.cobalt) : undefined,
+      lithium_pct: data.materialComposition.lithium ? parseFloat(data.materialComposition.lithium) : undefined,
+      nickel_pct: data.materialComposition.nickel ? parseFloat(data.materialComposition.nickel) : undefined,
+      manganese_pct: data.materialComposition.manganese ? parseFloat(data.materialComposition.manganese) : undefined,
+      graphite_pct: data.materialComposition.graphite ? parseFloat(data.materialComposition.graphite) : undefined,
+      lead_pct: data.materialComposition.lead ? parseFloat(data.materialComposition.lead) : undefined,
+      recycled_cobalt_pct: data.materialComposition.recycled_cobalt ? parseFloat(data.materialComposition.recycled_cobalt) : undefined,
+      recycled_lithium_pct: data.materialComposition.recycled_lithium ? parseFloat(data.materialComposition.recycled_lithium) : undefined,
+      recycled_nickel_pct: data.materialComposition.recycled_nickel ? parseFloat(data.materialComposition.recycled_nickel) : undefined,
+      recycled_lead_pct: data.materialComposition.recycled_lead ? parseFloat(data.materialComposition.recycled_lead) : undefined,
+    };
+    const hasMaterial = Object.values(materialPayload).some((v) => typeof v === "number" && v > 0);
+    if (hasMaterial) {
+      (payload.specs as Record<string, unknown>).material_composition = materialPayload;
+    }
+
+    // Add hazardous substances
+    (payload.specs as Record<string, unknown>).hazardous_substances = {
+      lead_present: data.hazardousSubstances.lead,
+      mercury_present: data.hazardousSubstances.mercury,
+      cadmium_present: data.hazardousSubstances.cadmium,
+      declaration: data.hazardousDeclaration,
+    };
+
+    // Add certificate dates
+    (payload.specs as Record<string, unknown>).bis_certificate_issue_date = data.bisCertificateIssueDate || undefined;
+    (payload.specs as Record<string, unknown>).un38_3_test_date = data.un383TestDate || undefined;
+    (payload.specs as Record<string, unknown>).iec_62133_test_date = data.iec62133TestDate || undefined;
+    (payload.specs as Record<string, unknown>).msds_issue_date = data.msdsIssueDate || undefined;
+    (payload.specs as Record<string, unknown>).gtin = data.gtin || undefined;
+
+    // Add India-specific extras
+    if (data.marketRegion === "INDIA") {
+      if (data.bisNumber) payload.bis_number = data.bisNumber;
+      if (data.eprNumber) payload.epr_number = data.eprNumber;
+      // CA Certificate for audited DVA mode
+      if (data.uploadedFileUrl) payload.pli_certificate_url = data.uploadedFileUrl;
+    }
+
+    // Declaration of Conformity (EU/Global)
+    if ((data.marketRegion === "EU" || data.marketRegion === "GLOBAL") && data.docUploadUrl) {
+      payload.declaration_of_conformity_path = data.docUploadUrl;
     }
 
     return payload;
@@ -711,7 +760,7 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
   // Market-aware required fields per step
   const getRequiredFieldsForStep = useCallback((stepIdx: number, market: MarketRegion, source: CellSource, dvaSource: BatchFormData["dvaSource"]): (keyof BatchFormData)[] => {
     const base: (keyof BatchFormData)[][] = [
-      ["batchName", "modelName", "lotSize", "manufacturingStartDate", "manufacturingEndDate", "marketRegion", "manufacturer", "chemistry", "capacity", "voltage"],
+      ["batchName", "modelName", "modelRevisionId", "lotSize", "manufacturingStartDate", "manufacturingEndDate", "marketRegion", "manufacturer", "chemistry", "capacity", "voltage"],
       [], // Compliance step varies by market
       [], // Review step has no step-gating fields; templateName is validated by zod only when saveAsTemplate is checked
     ];
@@ -780,59 +829,13 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
     try {
       const payload = buildValidationPayload(data, user);
 
-      // Add material composition
-      const materialPayload: Record<string, number | undefined> = {
-        cobalt_pct: data.materialComposition.cobalt ? parseFloat(data.materialComposition.cobalt) : undefined,
-        lithium_pct: data.materialComposition.lithium ? parseFloat(data.materialComposition.lithium) : undefined,
-        nickel_pct: data.materialComposition.nickel ? parseFloat(data.materialComposition.nickel) : undefined,
-        manganese_pct: data.materialComposition.manganese ? parseFloat(data.materialComposition.manganese) : undefined,
-        graphite_pct: data.materialComposition.graphite ? parseFloat(data.materialComposition.graphite) : undefined,
-        lead_pct: data.materialComposition.lead ? parseFloat(data.materialComposition.lead) : undefined,
-        recycled_cobalt_pct: data.materialComposition.recycled_cobalt ? parseFloat(data.materialComposition.recycled_cobalt) : undefined,
-        recycled_lithium_pct: data.materialComposition.recycled_lithium ? parseFloat(data.materialComposition.recycled_lithium) : undefined,
-        recycled_nickel_pct: data.materialComposition.recycled_nickel ? parseFloat(data.materialComposition.recycled_nickel) : undefined,
-        recycled_lead_pct: data.materialComposition.recycled_lead ? parseFloat(data.materialComposition.recycled_lead) : undefined,
-      };
-      const hasMaterial = Object.values(materialPayload).some((v) => typeof v === "number" && v > 0);
-      if (hasMaterial) {
-        (payload.specs as Record<string, unknown>).material_composition = materialPayload;
-      }
-
-      // Add hazardous substances
-      (payload.specs as Record<string, unknown>).hazardous_substances = {
-        lead_present: data.hazardousSubstances.lead,
-        mercury_present: data.hazardousSubstances.mercury,
-        cadmium_present: data.hazardousSubstances.cadmium,
-        declaration: data.hazardousDeclaration,
-      };
-
-      // Add certificate dates
-      (payload.specs as Record<string, unknown>).bis_certificate_issue_date = data.bisCertificateIssueDate || undefined;
-      (payload.specs as Record<string, unknown>).un38_3_test_date = data.un383TestDate || undefined;
-      (payload.specs as Record<string, unknown>).iec_62133_test_date = data.iec62133TestDate || undefined;
-      (payload.specs as Record<string, unknown>).msds_issue_date = data.msdsIssueDate || undefined;
-      (payload.specs as Record<string, unknown>).gtin = data.gtin || undefined;
-
-      // Add India-specific extras
-      if (data.marketRegion === "INDIA") {
-        if (data.bisNumber) payload.bis_number = data.bisNumber;
-        if (data.eprNumber) payload.epr_number = data.eprNumber;
-        // CA Certificate for audited DVA mode
-        if (data.uploadedFileUrl) payload.pli_certificate_url = data.uploadedFileUrl;
-      }
-
-      // Declaration of Conformity (EU/Global)
-      if ((data.marketRegion === "EU" || data.marketRegion === "GLOBAL") && data.docUploadUrl) {
-        payload.declaration_of_conformity_path = data.docUploadUrl;
-      }
-
       const createRes = await api.post<{ batch?: { id?: string } }>(
         "/batches",
         payload,
       );
       const newBatchId = createRes.data?.batch?.id;
 
-      // Art. 7: persist the calculator payload after create. Free-text
+      // Persist the calculator payload after create (screening estimate). Free-text
       // carbonFootprint is already on specs; the gate only reads this JSON.
       if (
         newBatchId &&
@@ -875,9 +878,10 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
               gtin: data.gtin || undefined,
             },
           });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.templates(user.tenant_id, "BATTERY") });
           toast.success(`Template "${data.templateName}" saved for ${data.marketRegion} market`);
         } catch {
-          // silent fail for template save
+          toast.error("Batch created. Template save failed. Open the batch and use Save as Template to retry.");
         }
       }
 
@@ -901,43 +905,15 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
         );
       }
     } catch (error: unknown) {
-      const apiError = error as {
-        message?: string;
-        response?: {
-          status?: number;
-          statusText?: string;
-          data?: { error?: string; fields?: Array<{ field: string; message: string }> };
-        };
-      };
-
-      let errMsg = "Failed to create batch";
-      if (apiError.response?.data?.error) {
-        errMsg = apiError.response.data.error;
-      } else if (apiError.response?.data?.fields && apiError.response.data.fields.length > 0) {
-        // Map backend validation errors to form fields
-        const backendFields = apiError.response.data.fields;
-        const formPathErrors: Array<{ field: string; message: string }> = [];
-        backendFields.forEach((bf) => {
-          const formPath = mapBackendFieldToFormPath(bf.field);
-          if (formPath) {
-            setError(formPath as keyof BatchFormData, { type: "manual", message: bf.message });
-            formPathErrors.push({ field: formPath, message: bf.message });
-          }
-        });
-        // Auto-navigate to first error's step
-        if (formPathErrors.length > 0) {
-          setStep(getStepForField(formPathErrors[0].field));
-        }
-        errMsg = `Please fix the highlighted ${formPathErrors.length} field(s) before submitting.`;
-      } else if (apiError.response?.statusText) {
-        errMsg = `Server error (${apiError.response.status}): ${apiError.response.statusText}`;
-      } else if (apiError.message && apiError.message !== "Failed to create batch") {
-        errMsg = apiError.message;
-      }
+      const failure = describeBatchCreationError(error as BatchCreationError);
+      failure.fields.forEach(({ field, message }) => {
+        setError(field as keyof BatchFormData, { type: "manual", message });
+      });
+      if (failure.fields.length > 0) setStep(getStepForField(failure.fields[0].field));
 
       setRetryPayload(data);
-      toast.error(errMsg, {
-        action: {
+      toast.error(failure.message, {
+        action: failure.fields.length > 0 ? undefined : {
           label: "Retry",
           onClick: () => {
             if (retryPayload || data) {
@@ -1055,7 +1031,7 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
                         onFillFromProfile={handleFillComplianceFromProfile}
                       />
                     )}
-                    {step === 2 && <StepReview onJumpToStep={setStep} aiFilledFields={aiFilledFields} iecError={iecError} />}
+                    {step === 2 && <StepReview buildPayload={(data) => buildValidationPayload(data, user)} onJumpToStep={setStep} aiFilledFields={aiFilledFields} iecError={iecError} />}
                   </div>
                 </div>
 

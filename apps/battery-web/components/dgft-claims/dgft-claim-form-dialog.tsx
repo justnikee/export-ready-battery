@@ -1,5 +1,6 @@
 "use client";
 
+import { isAxiosError } from "axios";
 import { useState, useEffect, useCallback } from "react";
 import {
   Dialog,
@@ -125,6 +126,8 @@ export default function DGFTClaimFormDialog({
 
   const selectedScheme = schemes.find((s) => s.scheme_type === schemeType);
 
+  useEffect(() => { setEstimatedAmount(null); }, [schemeType, exportValue, exportQuantity, selectedScheme?.default_rate]);
+
   const calculateEstimate = async () => {
     if (!schemeType || !exportValue) {
       toast.error("Select a scheme and enter export value");
@@ -178,8 +181,8 @@ export default function DGFTClaimFormDialog({
       toast.success("Claim draft created");
       onSaved();
       onOpenChange(false);
-    } catch {
-      toast.error("Failed to create claim");
+    } catch (err) {
+      toast.error(isAxiosError(err) ? err.response?.data?.error || "Failed to create claim" : "Failed to create claim");
     } finally {
       setSaving(false);
     }
@@ -418,7 +421,7 @@ export default function DGFTClaimFormDialog({
                   <div>₹{parseFloat(exportValue || "0").toLocaleString("en-IN")}</div>
                   <div className="text-muted-foreground">Estimated Claim</div>
                   <div className="font-medium text-primary">
-                    ₹{(estimatedAmount ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    {estimatedAmount === null ? "Not calculated" : `₹${estimatedAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
                   </div>
                 </div>
               </div>

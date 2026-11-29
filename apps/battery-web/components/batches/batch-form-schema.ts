@@ -65,6 +65,8 @@ export const batchFormSchema = z
   .object({
     // Step 1: Identity
     batchName: z.string().min(1, "Batch name is required"),
+    catalogueModelId: z.string().optional(),
+    modelRevisionId: z.string().uuid().or(z.literal("")).optional(),
     modelName: z.string().min(1, "Model name is required"),
     lotSize: z.string().min(1, "Lot size is required"),
     manufacturingStartDate: z.string().min(1, "Start date is required"),
@@ -159,6 +161,9 @@ export const batchFormSchema = z
     selectedTemplate: z.string(),
   })
   .superRefine((data, ctx) => {
+    if (data.catalogueModelId && !data.modelRevisionId) {
+      ctx.addIssue({code: "custom", path: ["modelRevisionId"], message: "Choose a released revision or enter the model manually."});
+    }
     // Date ordering
     if (
       data.manufacturingStartDate &&

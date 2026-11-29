@@ -236,6 +236,7 @@ export interface BatchSpec {
 }
 
 export interface Batch {
+  model_revision_id?: string;
   id: string;
   tenant_id: string;
   batch_name: string;

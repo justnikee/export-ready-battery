@@ -69,6 +69,7 @@ export function useBatchDetail(batchId: string, pathname: string) {
   // Compliance state
   const [complianceScore, setComplianceScore] = useState<number | null>(null);
   const [complianceGaps, setComplianceGaps] = useState<ComplianceGap[]>([]);
+  const [serverReadiness, setServerReadiness] = useState<{batchId: string; blocking: string[]; warnings: string[]} | null>(null);
   const [complianceLoading, setComplianceLoading] = useState(false);
 
   // Anchors state
@@ -111,6 +112,8 @@ export function useBatchDetail(batchId: string, pathname: string) {
     setComplianceLoading(true);
     try {
       const res = await api.get(`/batches/${batchId}/compliance`);
+      const result = res.data.activation;
+      setServerReadiness(result ? {batchId, blocking: [...(result.missing ?? []), ...(result.errors ?? [])], warnings: result.warnings ?? []} : null);
       setComplianceScore(res.data.compliance_score ?? null);
       setComplianceGaps(res.data.compliance_gaps ?? []);
     } catch {
@@ -185,8 +188,7 @@ export function useBatchDetail(batchId: string, pathname: string) {
     fetchBatch();
     fetchPassports(1, 50);
     fetchAnchors();
-    fetchCompliance();
-  }, [fetchBatch, fetchPassports, fetchAnchors, fetchCompliance]);
+  }, [fetchBatch, fetchPassports, fetchAnchors]);
 
   // Scroll to target after render
   useEffect(() => {
@@ -655,7 +657,7 @@ export function useBatchDetail(batchId: string, pathname: string) {
     if (!batch) return;
     // Same merged view as the checklist, so the preflight can't pass while the
     // backend gate would reject.
-    const preflight = mergeActivationBlockers(getActivationBlockers(batch, user), complianceGaps);
+    const preflight = serverReadiness?.batchId === batchId ? serverReadiness : mergeActivationBlockers(getActivationBlockers(batch, user), complianceGaps);
     if (preflight.blocking.length > 0) {
       toast.error(
         <div className="space-y-2">
@@ -736,7 +738,7 @@ export function useBatchDetail(batchId: string, pathname: string) {
     } finally {
       setActivating(false);
     }
-  }, [batch, batchId, user, refreshUser, router, billingHref, fetchBatch, complianceGaps]);
+  }, [batch, batchId, user, refreshUser, router, billingHref, fetchBatch, complianceGaps, serverReadiness]);
 
   const handleArchiveBatch = useCallback(async () => {
     if (!batch) return;
@@ -881,7 +883,7 @@ export function useBatchDetail(batchId: string, pathname: string) {
   // checklist reflects exactly what the backend gate will enforce.
   const activationResult =
     batch && isDraft
-      ? mergeActivationBlockers(getActivationBlockers(batch, user), complianceGaps)
+      ? (serverReadiness?.batchId === batchId ? serverReadiness : mergeActivationBlockers(getActivationBlockers(batch, user), complianceGaps))
       : { blocking: [], warnings: [] };
 
   const region = (batch?.market_region || "GLOBAL") as MarketRegion;

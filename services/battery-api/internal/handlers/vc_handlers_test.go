@@ -35,7 +35,7 @@ func TestGenerateVCHandle_PathValueUUID(t *testing.T) {
 		Status:          models.PassportStatusCreated,
 		ProductType:     models.ProductTypeBattery,
 	}, nil)
-	repo.On("GetBatch", mock.Anything, batchID, tenantID).Return(&models.Batch{
+	repo.On("GetBatch", mock.Anything, batchID, tenantID).Return(&models.Batch{Status: models.BatchStatusActive,
 		ID:       batchID,
 		TenantID: tenantID,
 	}, nil)
@@ -75,7 +75,7 @@ func TestGenerateVCHandle_LegacyIDPath(t *testing.T) {
 		Status:          models.PassportStatusCreated,
 		ProductType:     models.ProductTypeBattery,
 	}, nil)
-	repo.On("GetBatch", mock.Anything, batchID, tenantID).Return(&models.Batch{
+	repo.On("GetBatch", mock.Anything, batchID, tenantID).Return(&models.Batch{Status: models.BatchStatusActive,
 		ID:       batchID,
 		TenantID: tenantID,
 	}, nil)
@@ -116,7 +116,7 @@ func TestGetVCHandle_NotIssued(t *testing.T) {
 		UUID:    passportID,
 		BatchID: batchID,
 	}, nil)
-	repo.On("GetBatch", mock.Anything, batchID, tenantID).Return(&models.Batch{ID: batchID, TenantID: tenantID}, nil)
+	repo.On("GetBatch", mock.Anything, batchID, tenantID).Return(&models.Batch{Status: models.BatchStatusActive, ID: batchID, TenantID: tenantID}, nil)
 	repo.On("GetPassportVCByPassportID", mock.Anything, passportID).Return(nil, nil)
 
 	h := &Handler{repo: repo}
@@ -143,7 +143,7 @@ func TestGetVCHandle_Issued(t *testing.T) {
 		UUID:    passportID,
 		BatchID: batchID,
 	}, nil)
-	repo.On("GetBatch", mock.Anything, batchID, tenantID).Return(&models.Batch{ID: batchID, TenantID: tenantID}, nil)
+	repo.On("GetBatch", mock.Anything, batchID, tenantID).Return(&models.Batch{Status: models.BatchStatusActive, ID: batchID, TenantID: tenantID}, nil)
 	repo.On("GetPassportVCByPassportID", mock.Anything, passportID).Return(&models.PassportVC{
 		ID:                vcID,
 		PassportID:        passportID,

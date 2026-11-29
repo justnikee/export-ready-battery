@@ -389,9 +389,7 @@ export default function AnalyticsPage() {
                 value={complianceData?.compliance_ready_count ?? 0}
                 iconColor="text-emerald-500"
                 bgColor="bg-emerald-500/10"
-                trend="+8%"
-                trendUp={true}
-                subtext="Passports fully validated for EU/India export"
+                subtext="Batches meeting the recorded readiness criteria"
               />
               <ScanStatsCard
                 icon={<Activity className="h-5 w-5" />}
@@ -402,12 +400,10 @@ export default function AnalyticsPage() {
                         complianceData.compliance_trend.reduce((sum: number, p: any) => sum + p.avg_score, 0) /
                         complianceData.compliance_trend.length
                       ).toFixed(1)}%`
-                    : "0%"
+                    : "Unavailable"
                 }
                 iconColor="text-blue-500"
                 bgColor="bg-blue-500/10"
-                trend="+2.1%"
-                trendUp={true}
                 subtext="Calculated across active production batches"
               />
               <ScanStatsCard
@@ -418,8 +414,6 @@ export default function AnalyticsPage() {
                 }
                 iconColor="text-amber-500"
                 bgColor="bg-amber-500/10"
-                trend="-3"
-                trendUp={true}
                 subtext="Articles requiring documentation resolution"
               />
             </div>
@@ -664,8 +658,6 @@ export default function AnalyticsPage() {
                   value={formatCurrency(dgftData?.total_claimed_value ?? 0)}
                   iconColor="text-emerald-500"
                   bgColor="bg-emerald-500/10"
-                  trend="+15.2%"
-                  trendUp={true}
                   subtext="RoDTEP, RoSCTL & DBK claims disbursed"
                 />
                 <ScanStatsCard
@@ -725,10 +717,7 @@ export default function AnalyticsPage() {
                 </Card>
 
                 {/* EPR Position Component */}
-                <EPRComplianceTracker
-                  claimedValue={dgftData?.total_claimed_value}
-                  eligibleValue={dgftData?.total_eligible_value}
-                />
+                <EPRComplianceTracker />
               </div>
             </FeatureGate>
           </TabsContent>
@@ -746,8 +735,6 @@ export default function AnalyticsPage() {
                   value={scanData.totalScans}
                   iconColor="text-blue-500"
                   bgColor="bg-blue-500/10"
-                  trend="+24%"
-                  trendUp={true}
                   subtext="Cumulative QR code scan events"
                 />
                 <ScanStatsCard

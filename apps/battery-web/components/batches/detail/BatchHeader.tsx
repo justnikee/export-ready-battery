@@ -81,6 +81,7 @@ export function BatchHeader({
           <div className="flex items-center gap-2 flex-wrap">
             <MarketBadge region={region} />
             <ProductChip batch={batch} />
+            {batch.model_revision_id && <span className="text-xs text-muted-foreground">Model revision · {batch.model_revision_id}</span>}
             <span className="text-sm text-muted-foreground">
               Created {new Date(batch.created_at).toLocaleDateString()}
             </span>

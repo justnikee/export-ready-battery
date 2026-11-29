@@ -53,6 +53,11 @@ func (h *Handler) GenerateVCHandle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !models.CanIssueProductionIdentifiers(batch.Status) {
+		respondError(w, http.StatusConflict, "Activate the batch before issuing credentials")
+		return
+	}
+
 	// Build credential subject from passport + batch snapshot
 	subject := map[string]interface{}{
 		"id":              passport.UUID.String(),
@@ -171,7 +176,7 @@ func (h *Handler) GetVCHandle(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusNotFound, "Passport not found")
 		return
 	}
-	if batch, err := h.repo.GetBatch(r.Context(), passport.BatchID, tenantID); err != nil || batch == nil {
+	if batch, err := h.repo.GetBatch(r.Context(), passport.BatchID, tenantID); err != nil || batch == nil || !models.CanIssueProductionIdentifiers(batch.Status) {
 		respondError(w, http.StatusNotFound, "Passport not found")
 		return
 	}

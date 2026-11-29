@@ -36,7 +36,7 @@ var (
 
 // MagicLinkRepository defines the data access required for magic link operations.
 type MagicLinkRepository interface {
-	GetPassportByUUID(ctx context.Context, passportID uuid.UUID) (*models.Passport, error)
+	GetIssuedPassport(ctx context.Context, passportID uuid.UUID) (*models.Passport, error)
 	VerifyPartnerAccess(ctx context.Context, email, partnerCode string) (*repository.VerificationResult, error)
 	ValidatePartnerCode(ctx context.Context, code string) (*repository.PartnerCode, error)
 	IncrementPartnerCodeUsage(ctx context.Context, codeID uuid.UUID, email string, passportID *uuid.UUID) error
@@ -127,7 +127,7 @@ func (h *MagicLinkHandler) RequestMagicLink(w http.ResponseWriter, r *http.Reque
 	}
 
 	// Verify passport exists
-	passport, err := h.repo.GetPassportByUUID(r.Context(), passportUUID)
+	passport, err := h.repo.GetIssuedPassport(r.Context(), passportUUID)
 	if err != nil {
 		respondError(w, http.StatusNotFound, "Passport not found")
 		return
@@ -428,7 +428,7 @@ func (h *MagicLinkHandler) TransitionWithMagicLink(w http.ResponseWriter, r *htt
 	}
 
 	// Perform the transition using lifecycle service
-	passport, err := h.repo.GetPassportByUUID(r.Context(), passportID)
+	passport, err := h.repo.GetIssuedPassport(r.Context(), passportID)
 	if err != nil {
 		respondError(w, http.StatusNotFound, "Passport not found")
 		return
@@ -625,7 +625,7 @@ func (h *MagicLinkHandler) GetPassportForAction(w http.ResponseWriter, r *http.R
 	}
 
 	// Get passport details
-	passport, err := h.repo.GetPassportByUUID(r.Context(), passportID)
+	passport, err := h.repo.GetIssuedPassport(r.Context(), passportID)
 	if err != nil {
 		respondError(w, http.StatusNotFound, "Passport not found")
 		return
@@ -665,8 +665,8 @@ func (h *MagicLinkHandler) GetPassportForAction(w http.ResponseWriter, r *http.R
 			"email": claims.Email,
 			"role":  claims.Role,
 		},
-		"allowed_actions":    allowedForToken,
-		"required_evidence":  requiredEvidence,
+		"allowed_actions":   allowedForToken,
+		"required_evidence": requiredEvidence,
 	})
 }
 
@@ -803,6 +803,7 @@ func (h *MagicLinkHandler) UpdateSoHWithMagicLink(w http.ResponseWriter, r *http
 		"role":            claims.Role,
 	})
 }
+
 // ============================================================================
 // Phase 7 — OTP helpers and handlers
 // ============================================================================

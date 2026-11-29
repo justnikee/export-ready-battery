@@ -653,7 +653,7 @@ export default function DispatchPage() {
                 </Button>
 
                 <p className="text-center text-xs text-muted-foreground mt-4">
-                  This will activate (if needed) and mark {scannedItems.length}{" "}
+                  Activate the batch before dispatch. Confirming will mark eligible{" "}
                   passports as
                   <span className="text-amber-500 font-mono mx-1 font-medium">
                     SHIPPED

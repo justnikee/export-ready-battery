@@ -174,14 +174,15 @@ type CreateTemplateRequest struct {
 
 // Batch represents a production batch uploaded by a tenant
 type Batch struct {
-	ID        uuid.UUID  `json:"id"`
-	TenantID  uuid.UUID  `json:"tenant_id"`
-	BatchName string     `json:"batch_name"`
-	ModelName string     `json:"model_name"`
-	Specs     BatchSpec  `json:"specs"`
-	CreatedAt time.Time  `json:"created_at"`
-	DeletedAt *time.Time `json:"deleted_at,omitempty"` // Soft-delete timestamp; nil = active
-	Status    string     `json:"status"`               // DRAFT, ACTIVE, ARCHIVED
+	ModelRevisionID *uuid.UUID `json:"model_revision_id,omitempty"`
+	ID              uuid.UUID  `json:"id"`
+	TenantID        uuid.UUID  `json:"tenant_id"`
+	BatchName       string     `json:"batch_name"`
+	ModelName       string     `json:"model_name"`
+	Specs           BatchSpec  `json:"specs"`
+	CreatedAt       time.Time  `json:"created_at"`
+	DeletedAt       *time.Time `json:"deleted_at,omitempty"` // Soft-delete timestamp; nil = active
+	Status          string     `json:"status"`               // DRAFT, ACTIVE, ARCHIVED
 
 	// v2: Product-agnostic fields
 	ProductType     ProductType     `json:"product_type"`              // BATTERY or ELECTRONICS (default: BATTERY)
@@ -221,19 +222,19 @@ type Batch struct {
 
 // BatchSpec holds the common specifications stored as JSONB
 type BatchSpec struct {
-	Chemistry         string `json:"chemistry"`
-	NominalVoltage    string `json:"voltage"`  // String for flexibility (e.g., "3.7V")
-	Capacity          string `json:"capacity"` // String for flexibility (e.g., "5000mAh")
-	Manufacturer      string `json:"manufacturer"`
-	ManufacturerEmail string `json:"manufacturer_email,omitempty"` // Compliance contact email
-	Weight            string `json:"weight"`                       // String for flexibility (e.g., "500g")
-	Recyclable        bool   `json:"recyclable"`                   // Is the battery recyclable?
-	CarbonFootprint   string `json:"carbon_footprint"`             // e.g., "10 kg CO2e"
+	Chemistry           string `json:"chemistry"`
+	NominalVoltage      string `json:"voltage"`  // String for flexibility (e.g., "3.7V")
+	Capacity            string `json:"capacity"` // String for flexibility (e.g., "5000mAh")
+	Manufacturer        string `json:"manufacturer"`
+	ManufacturerEmail   string `json:"manufacturer_email,omitempty"`     // Compliance contact email
+	Weight              string `json:"weight"`                           // String for flexibility (e.g., "500g")
+	Recyclable          bool   `json:"recyclable"`                       // Is the battery recyclable?
+	CarbonFootprint     string `json:"carbon_footprint"`                 // e.g., "10 kg CO2e"
 	CountryOfOrigin     string `json:"country_of_origin"`                // pack manufacturing origin
 	CellCountryOfOrigin string `json:"cell_country_of_origin,omitempty"` // import cell origin (distinct from pack)
 	MaterialProfile     string `json:"material_profile,omitempty"`
 	LotSize             string `json:"lot_size,omitempty"`
-	ProductionStage   string `json:"production_stage,omitempty"`
+	ProductionStage     string `json:"production_stage,omitempty"`
 
 	// Financials (India PLI) stored in JSONB to avoid schema change
 	SalePriceINR  float64 `json:"sale_price_inr,omitempty"`
@@ -1198,6 +1199,8 @@ type AuditEventRow struct {
 }
 
 // TransitionPersistence bundles a lifecycle transition with its audit event for atomic persistence.
+var ErrBatchActivationRequired = errors.New("activate the batch before advancing its packs")
+
 type TransitionPersistence struct {
 	PassportID         uuid.UUID
 	PreviousStatus     string // Required for TOCTOU protection: UPDATE WHERE status = PreviousStatus
@@ -1301,11 +1304,12 @@ type CSVRow struct {
 
 // CreateBatchRequest is the request body for creating a new batch
 type CreateBatchRequest struct {
-	TenantID    uuid.UUID   `json:"tenant_id"`
-	BatchName   string      `json:"batch_name"`
-	ModelName   string      `json:"model_name"`
-	ProductType ProductType `json:"product_type,omitempty"` // v2: defaults to BATTERY if empty
-	Specs       BatchSpec   `json:"specs"`
+	ModelRevisionID *uuid.UUID  `json:"model_revision_id,omitempty"`
+	TenantID        uuid.UUID   `json:"tenant_id"`
+	BatchName       string      `json:"batch_name"`
+	ModelName       string      `json:"model_name"`
+	ProductType     ProductType `json:"product_type,omitempty"` // v2: defaults to BATTERY if empty
+	Specs           BatchSpec   `json:"specs"`
 
 	// Dual-Mode Fields
 	MarketRegion     MarketRegion `json:"market_region"`                // INDIA, EU, or GLOBAL
@@ -1379,6 +1383,7 @@ type UploadCSVResponse struct {
 
 // PassportWithSpecs combines passport data with batch specs for the public page
 type PassportWithSpecs struct {
+	BatchStatus            string       `json:"batch_status"`
 	Passport               *Passport    `json:"passport"`
 	BatchName              string       `json:"batch_name"`
 	ModelName              string       `json:"model_name,omitempty"`
@@ -1522,11 +1527,11 @@ type RegulationGapCount struct {
 
 // ActionFeedItem represents a priority action needed by a tenant.
 type ActionFeedItem struct {
-	Type      string     `json:"type"`       // e.g. "CERT_EXPIRY", "SUPPLIER_AUDIT", "EPR_SHORTFALL", "UNSIGNED_DOC", "VERIFICATION_FAILURE"
-	Title     string     `json:"title"`      // Description of the action
-	BatchID   *uuid.UUID `json:"batch_id"`   // Associated batch ID if any
-	Severity  string     `json:"severity"`   // "ERROR" or "WARNING"
-	DueDate   *time.Time `json:"due_date"`   // Due date or expiration date
+	Type     string     `json:"type"`     // e.g. "CERT_EXPIRY", "SUPPLIER_AUDIT", "EPR_SHORTFALL", "UNSIGNED_DOC", "VERIFICATION_FAILURE"
+	Title    string     `json:"title"`    // Description of the action
+	BatchID  *uuid.UUID `json:"batch_id"` // Associated batch ID if any
+	Severity string     `json:"severity"` // "ERROR" or "WARNING"
+	DueDate  *time.Time `json:"due_date"` // Due date or expiration date
 }
 
 // DGFTValueSummary represents financial analytics for DGFT claims.

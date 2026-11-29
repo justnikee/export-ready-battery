@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
+import { isAxiosError } from "axios";
+import { queryKeys } from "@/hooks/use-queries";
+import { useQueryClient } from "@tanstack/react-query";
 import api from "@/lib/api";
 import { useAuth } from "@/context/auth-context";
 import {
@@ -24,6 +27,7 @@ interface SaveAsTemplateDialogProps {
 }
 
 export function SaveAsTemplateDialog({ open, onOpenChange, batch }: SaveAsTemplateDialogProps) {
+  const queryClient = useQueryClient();
   const { user } = useAuth();
   const [name, setName] = useState(batch.batch_name ? `${batch.batch_name} Template` : "");
   const [saving, setSaving] = useState(false);
@@ -42,10 +46,11 @@ export function SaveAsTemplateDialog({ open, onOpenChange, batch }: SaveAsTempla
         product_type: batch.product_type || "BATTERY",
         specs: batch.specs,
       });
+      if (user) void queryClient.invalidateQueries({queryKey: queryKeys.templates(user.tenant_id, batch.product_type || "BATTERY")});
       toast.success(`Template "${name.trim()}" saved`);
       onOpenChange(false);
-    } catch {
-      toast.error("Failed to save template");
+    } catch (error) {
+      toast.error(isAxiosError(error) ? error.response?.data?.error || "Failed to save template" : "Failed to save template");
     } finally {
       setSaving(false);
     }

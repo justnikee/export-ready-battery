@@ -23,6 +23,7 @@ interface Passport {
 }
 
 interface PassportListProps {
+ isDraft?: boolean
  passports: Passport[]
 }
 
@@ -38,7 +39,7 @@ function getStatusColor(status: string) {
   }
 }
 
-export function PassportList({ passports }: PassportListProps) {
+export function PassportList({ passports, isDraft }: PassportListProps) {
  if (!passports || passports.length === 0) {
  return <div className="text-center py-6 text-muted-foreground">No passports generated yet.</div>
  }
@@ -77,17 +78,17 @@ export function PassportList({ passports }: PassportListProps) {
  <TableCell className="text-right">
  <div className="inline-flex items-center justify-end gap-3">
  <Link
- href={`/p/${passport.uuid}`}
+ href={isDraft ? `/dashboard/traceability?pack=${passport.uuid}` : `/p/${passport.uuid}`}
  className="inline-flex items-center text-(--brand-link) hover:underline"
  target="_blank"
  >
- View
+ {isDraft ? "Private pack record" : "View"}
  <ExternalLink className="ml-1 h-3 w-3" />
  </Link>
- <PassportVCActions
+ {!isDraft && <PassportVCActions
  uuid={passport.uuid}
  serialNumber={passport.serial_number}
- />
+ />}
  </div>
  </TableCell>
  </TableRow>
