@@ -10,6 +10,7 @@ export const queryKeys = {
     batches: (tenantId: string, productType?: string, page?: number, limit?: number) =>
         ['batches', tenantId, productType, page, limit] as const,
     batch: (id: string) => ['batch', id] as const,
+    batchPublication: (tenantId: string, batchId: string) => ['batchPublication', tenantId, batchId] as const,
     traceability: (tenantId: string, kind: string, value: string, page: number) =>
         ['traceability', tenantId, kind, value, page] as const,
     releaseEvidence: (workspace: string, kind?: "batch" | "pack", id?: string, page?: number) =>

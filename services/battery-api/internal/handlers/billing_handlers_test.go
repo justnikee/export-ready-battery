@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -273,6 +275,46 @@ func TestActivateBatch_InsufficientQuota(t *testing.T) {
 		t.Fatalf("expected 402, got %d: %s", rr.Code, rr.Body.String())
 	}
 	mockRepo.AssertExpectations(t)
+}
+
+func TestActivateBatch_RejectsChangedPublicationQuoteUnderLock(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		count, balance int
+	}{
+		{"pack added", 2, 5},
+		{"balance changed", 1, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockRepo := new(repository.MockRepository)
+			handler := newTestHandler(mockRepo)
+			tenantID := uuid.New()
+			batch := validBillingBatch(tenantID)
+			batch.TotalPassports = 1
+			tenant := validBillingTenant(tenantID)
+			tenant.QuotaBalance = 5
+			mockRepo.On("GetBatch", mock.Anything, batch.ID, tenantID).Return(batch, nil)
+			mockRepo.On("GetTenant", mock.Anything, tenantID).Return(tenant, nil)
+			mockRepo.On("ActivateBatchAtomic", mock.Anything, batch.ID, tenantID, mock.Anything).
+				Run(func(args mock.Arguments) {
+					lockedBatch, lockedTenant := *batch, *tenant
+					lockedBatch.TotalPassports = tc.count
+					lockedTenant.QuotaBalance = tc.balance
+					prepare := args.Get(3).(repository.PrepareIssuance)
+					if _, err := prepare(&lockedBatch, &lockedTenant, nil); !errors.Is(err, repository.ErrIssuanceChanged) {
+						t.Fatalf("expected the locked data to invalidate the quote, got %v", err)
+					}
+				}).Return(0, repository.ErrIssuanceChanged).Once()
+			req := activateBatchReq(batch.ID, tenantID)
+			req.Body = io.NopCloser(strings.NewReader(`{"passport_count":1,"quota_balance":5}`))
+			rr := httptest.NewRecorder()
+			handler.ActivateBatch(rr, req)
+			if rr.Code != http.StatusConflict {
+				t.Fatalf("expected 409, got %d: %s", rr.Code, rr.Body.String())
+			}
+			mockRepo.AssertExpectations(t)
+		})
+	}
 }
 
 // --- Success ---
