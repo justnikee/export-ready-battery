@@ -157,6 +157,7 @@ export default function DGFTClaimFormDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (step !== 4 || saving) return;
     if (!schemeType || !periodStart || !periodEnd) {
       toast.error("Scheme and claim period are required");
       return;
@@ -445,11 +446,14 @@ export default function DGFTClaimFormDialog({
                 Cancel
               </Button>
               {step < 4 ? (
-                <Button type="button" onClick={() => setStep(step + 1)} disabled={!canProceed()}>
+                <Button key="next" type="button" onClick={(event) => {
+                  event.preventDefault();
+                  setStep(step + 1);
+                }} disabled={!canProceed()}>
                   Next
                 </Button>
               ) : (
-                <Button type="submit" disabled={saving}>
+                <Button key="create-draft" type="submit" disabled={saving}>
                   {saving ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
                   Create Draft
                 </Button>
