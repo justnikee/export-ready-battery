@@ -17,6 +17,7 @@ interface ConfirmDialogProps {
  title: string
  description: string
  confirmText?: string
+ confirmDisabled?: boolean
  cancelText?: string
  variant?: "default" | "destructive"
  onConfirm: () => void
@@ -28,6 +29,7 @@ export function ConfirmDialog({
  title,
  description,
  confirmText = "Continue",
+ confirmDisabled = false,
  cancelText = "Cancel",
  variant = "default",
  onConfirm,
@@ -46,6 +48,7 @@ export function ConfirmDialog({
  {cancelText}
  </AlertDialogCancel>
  <AlertDialogAction
+ disabled={confirmDisabled}
  onClick={onConfirm}
  className={
  variant === "destructive"

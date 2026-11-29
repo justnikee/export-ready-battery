@@ -113,18 +113,18 @@ export function BatchHeader({
                 title={
                   hasBlockers
                     ? `${activationResult.blocking.length} requirement(s) missing — click to see what's needed`
-                    : "Activate this batch"
+                    : "Review passport count and credit cost"
                 }
               >
                 {activating ? (
                   <>
                     <div className="h-4 w-4 mr-2 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                    Activating...
+                    Please wait…
                   </>
                 ) : (
                   <>
                     <Unlock className="mr-2 h-4 w-4" />
-                    Activate Batch
+                    Review Publication
                   </>
                 )}
               </Button>

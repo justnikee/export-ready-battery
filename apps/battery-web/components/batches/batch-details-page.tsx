@@ -91,6 +91,9 @@ export default function BatchDetailsPage() {
     handleExportDVAReport,
     handleExportPLIPacket,
     handleDownloadComplianceReport,
+    reviewPublication,
+    publicationQuote,
+    cancelPublicationReview,
     handleActivateBatch,
     handleArchiveBatch,
     handleDeleteDraft,
@@ -148,6 +151,16 @@ export default function BatchDetailsPage() {
     return <div className="p-8 text-muted-foreground">Batch not found</div>;
   }
 
+  const publicationCount = publicationQuote?.passport_count ?? 0;
+  const remainingCredits = (publicationQuote?.quota_balance ?? 0) - publicationCount;
+  const publicScope = publicationCount === 0
+    ? "No passports will go public."
+    : `${publicationCount.toLocaleString()} ${publicationCount === 1 ? "passport" : "passports"} will go public.`;
+  const creditCost = `${publicationCount.toLocaleString()} ${publicationCount === 1 ? "credit" : "credits"} will be used.`;
+  const balanceAfter = remainingCredits < 0
+    ? `You need ${(-remainingCredits).toLocaleString()} more ${remainingCredits === -1 ? "credit" : "credits"} to publish.`
+    : `${remainingCredits.toLocaleString()} ${remainingCredits === 1 ? "credit" : "credits"} will remain.`;
+
   return (
     <div className="min-h-screen bg-sidebar p-6">
       <div className="w-full mx-auto space-y-6">
@@ -162,7 +175,7 @@ export default function BatchDetailsPage() {
               activating={activating}
               deletingDraft={deletingDraft}
               batchesHref={batchesHref}
-              onActivate={handleActivateBatch}
+              onActivate={reviewPublication}
               onDeleteDraft={() => setConfirmDelete(true)}
               onPrintLabels={() => setLabelsDialogOpen(true)}
               onArchive={() => setConfirmArchive(true)}
@@ -360,6 +373,18 @@ export default function BatchDetailsPage() {
           open={saveTemplateOpen}
           onOpenChange={setSaveTemplateOpen}
           batch={batch}
+        />
+
+        <ConfirmDialog
+          open={isDraft && !!publicationQuote}
+          onOpenChange={(open) => {
+            if (!open) cancelPublicationReview();
+          }}
+          title={publicationCount === 0 ? "Activate this empty batch?" : "Publish batch passports?"}
+          description={`${publicScope} ${creditCost} ${balanceAfter}`}
+          confirmText={publicationCount === 0 ? "Activate empty batch" : "Publish passports"}
+          confirmDisabled={activating || remainingCredits < 0}
+          onConfirm={handleActivateBatch}
         />
 
         <ConfirmDialog

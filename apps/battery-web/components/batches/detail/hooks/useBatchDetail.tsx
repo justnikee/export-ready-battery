@@ -1,9 +1,12 @@
 "use client";
 
 import { createExportJob } from "@/lib/api/exports";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import api from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "@/hooks/use-queries";
+import { getBatchPublicationQuote, publishBatch, type BatchPublicationQuote } from "@/lib/api/batches";
 import {
   createCertificateAnchor,
   getCertificateAnchors,
@@ -42,6 +45,7 @@ import type {
 
 export function useBatchDetail(batchId: string, pathname: string) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { user, refreshUser } = useAuth();
 
   // Data state
@@ -82,6 +86,15 @@ export function useBatchDetail(batchId: string, pathname: string) {
 
   // Mutation state
   const [activating, setActivating] = useState(false);
+  const [publicationReview, setPublicationReview] = useState<{
+    batchId: string;
+    tenantId: string;
+    quote: BatchPublicationQuote;
+  } | null>(null);
+  const publicationQuote = publicationReview?.batchId === batchId &&
+    publicationReview.tenantId === user?.tenant_id ? publicationReview.quote : null;
+  const cancelPublicationReview = () => setPublicationReview(null);
+  const publicationInProgress = useRef(false);
   const [archiving, setArchiving] = useState(false);
   const [deletingDraft, setDeletingDraft] = useState(false);
   const [patchingKey, setPatchingKey] = useState<string | null>(null);
@@ -653,8 +666,8 @@ export function useBatchDetail(batchId: string, pathname: string) {
   // Batch mutation handlers
   // ───────────────────────────────────────────────────────────────
 
-  const handleActivateBatch = useCallback(async () => {
-    if (!batch) return;
+  const reviewPublication = useCallback(async () => {
+    if (!batch || !user || publicationInProgress.current) return;
     // Same merged view as the checklist, so the preflight can't pass while the
     // backend gate would reject.
     const preflight = serverReadiness?.batchId === batchId ? serverReadiness : mergeActivationBlockers(getActivationBlockers(batch, user), complianceGaps);
@@ -685,17 +698,43 @@ export function useBatchDetail(batchId: string, pathname: string) {
       return;
     }
 
+    publicationInProgress.current = true;
     setActivating(true);
     try {
-      await api.post(`/batches/${batchId}/activate`);
-      toast.success("Batch activated successfully!");
-      await fetchBatch();
-      await refreshUser();
+      const quote = await queryClient.fetchQuery({
+        queryKey: queryKeys.batchPublication(user.tenant_id, batchId),
+        queryFn: ({ signal }) => getBatchPublicationQuote(batchId, signal),
+        staleTime: 0,
+        retry: false,
+      });
+      setPublicationReview({ batchId, tenantId: user.tenant_id, quote });
+    } catch (error) {
+      toast.error(await getApiErrorMessage(error, "Could not load publication details. Try again."));
+    } finally {
+      publicationInProgress.current = false;
+      setActivating(false);
+    }
+  }, [batch, batchId, user, queryClient, complianceGaps, serverReadiness]);
+
+  const handleActivateBatch = useCallback(async () => {
+    if (!publicationQuote || publicationInProgress.current ||
+      publicationQuote.passport_count > publicationQuote.quota_balance) return;
+
+    publicationInProgress.current = true;
+    setActivating(true);
+    try {
+      await publishBatch(batchId, publicationQuote);
+      toast.success(publicationQuote.passport_count === 0 ? "Batch activated" : "Passports published");
+      void queryClient.invalidateQueries({ queryKey: queryKeys.billingBalance() });
+      await Promise.all([fetchBatch(), refreshUser()]);
     } catch (error: unknown) {
       const apiError = toApiError(error);
       if (apiError.response?.status === 402) {
         toast.error("Insufficient quota. Please purchase more quota units.");
         router.push(billingHref);
+      } else if (apiError.response?.status === 409) {
+        toast.error("Publication details changed. Review the batch before confirming again.");
+        await Promise.all([fetchBatch(), refreshUser()]);
       } else if (apiError.response?.status === 403) {
         const data = apiError.response?.data as
           | { error?: string; missing?: string[]; errors?: string[] }
@@ -736,9 +775,10 @@ export function useBatchDetail(batchId: string, pathname: string) {
         );
       }
     } finally {
+      publicationInProgress.current = false;
       setActivating(false);
     }
-  }, [batch, batchId, user, refreshUser, router, billingHref, fetchBatch, complianceGaps, serverReadiness]);
+  }, [batchId, publicationQuote, queryClient, refreshUser, router, billingHref, fetchBatch]);
 
   const handleArchiveBatch = useCallback(async () => {
     if (!batch) return;
@@ -965,6 +1005,9 @@ export function useBatchDetail(batchId: string, pathname: string) {
     handleExportPLIPacket,
     handleExportDVAReport,
     handleDownloadComplianceReport,
+    reviewPublication,
+    publicationQuote,
+    cancelPublicationReview,
     handleActivateBatch,
     handleArchiveBatch,
     handleDeleteDraft,

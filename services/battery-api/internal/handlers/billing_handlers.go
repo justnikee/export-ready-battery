@@ -3,17 +3,18 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/anvayalabs/battery-api/internal/repository"
+	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/anvayalabs/battery-api/internal/events"
 	"github.com/anvayalabs/battery-api/internal/middleware"
 	"github.com/anvayalabs/battery-api/internal/models"
+	"github.com/anvayalabs/battery-api/internal/repository"
 	"github.com/anvayalabs/battery-api/internal/services"
-	"io"
-	"strings"
 
 	"github.com/google/uuid"
 )
@@ -195,6 +196,7 @@ func (h *Handler) GetBalance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	w.Header().Set("Cache-Control", "private, no-store")
 	respondJSON(w, http.StatusOK, map[string]interface{}{
 		"quota_balance": balance,
 	})
@@ -273,6 +275,21 @@ func (h *Handler) ActivateBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Accept bodyless calls from existing API clients. The dashboard submits
+	// both reviewed values so a changed count or balance requires fresh consent.
+	var reviewed struct {
+		PassportCount *int `json:"passport_count"`
+		QuotaBalance  *int `json:"quota_balance"`
+	}
+	if r.Body != nil {
+		err := json.NewDecoder(r.Body).Decode(&reviewed)
+		if !errors.Is(err, io.EOF) && (err != nil || reviewed.PassportCount == nil || reviewed.QuotaBalance == nil ||
+			*reviewed.PassportCount < 0 || *reviewed.QuotaBalance < 0) {
+			respondError(w, http.StatusBadRequest, "Expected reviewed passport_count and quota_balance")
+			return
+		}
+	}
+
 	// Compliance hard-block at activation
 	tenant, err := h.repo.GetTenant(r.Context(), tenantID)
 	if err != nil {
@@ -292,6 +309,10 @@ func (h *Handler) ActivateBatch(w http.ResponseWriter, r *http.Request) {
 
 	// Re-validate and freeze the current data under the same lock as metering.
 	balance, err := h.repo.ActivateBatchAtomic(r.Context(), batchID, tenantID, func(lockedBatch *models.Batch, lockedTenant *models.Tenant, tree []*repository.ComponentTreeNode) (json.RawMessage, error) {
+		if reviewed.PassportCount != nil && (*reviewed.PassportCount != lockedBatch.TotalPassports ||
+			*reviewed.QuotaBalance != lockedTenant.QuotaBalance) {
+			return nil, fmt.Errorf("%w: passport count or credit balance changed. Review publication again", repository.ErrIssuanceChanged)
+		}
 		lockedBatch.Specs.Components = convertComponentTree(tree)
 		result := h.batchService.ValidateActivation(lockedBatch, lockedTenant)
 		if !result.Valid {
