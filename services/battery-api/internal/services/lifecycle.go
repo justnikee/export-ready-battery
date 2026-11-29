@@ -328,6 +328,9 @@ func (s *LifecycleService) ApplyTransition(ctx context.Context, req TransitionRe
 		Event:              event,
 		MagicLinkTokenHash: req.MagicLinkTokenHash,
 	}); err != nil {
+		if errors.Is(err, models.ErrBatchActivationRequired) {
+			return &TransitionResult{PreviousStatus: previousStatus, Action: string(action), Error: err.Error()}, ErrActionNotAllowed
+		}
 		if errors.Is(err, models.ErrMagicLinkTokenInvalid) {
 			return &TransitionResult{
 				Success:        false,

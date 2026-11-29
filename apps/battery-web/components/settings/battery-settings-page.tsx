@@ -594,7 +594,7 @@ export default function SettingsPage() {
  {/* EPR Registration Number */}
  <div className={`space-y-2 p-3 rounded border ${formData.epr_registration_number?.trim() && !isCertSubmitted(certificatePaths.epr_status) ? 'border-red-500/30 bg-red-500/5' : 'border-transparent'}`}>
  <label className="text-sm font-medium leading-none text-foreground flex items-center gap-2">
- EPR Registration Number
+ EPR registration reference (self-reported)
  {formData.epr_registration_number?.trim() && !isCertSubmitted(certificatePaths.epr_status) && (
  <span className="inline-flex items-center gap-1 text-xs text-red-400 font-normal">
  <AlertTriangle className="h-3 w-3" />

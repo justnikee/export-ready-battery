@@ -97,7 +97,7 @@ func (h *Handler) RecordScan(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify passport exists
-	_, err = h.repo.GetPassport(r.Context(), passportID)
+	_, err = h.repo.GetIssuedPassport(r.Context(), passportID)
 	if err != nil {
 		respondError(w, http.StatusNotFound, "Passport not found")
 		return

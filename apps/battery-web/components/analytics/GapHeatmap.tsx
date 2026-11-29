@@ -15,7 +15,7 @@ export function GapHeatmap({ data }: GapHeatmapProps) {
           <CheckCircle2 className="h-6 w-6 text-emerald-500" />
         </div>
         <div>
-          <h4 className="text-foreground font-medium">Perfect Compliance</h4>
+          <h4 className="text-foreground font-medium">No recorded gaps</h4>
           <p className="text-xs text-muted-foreground mt-1">
             No open regulation gaps detected in active battery batches.
           </p>

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -124,6 +125,15 @@ func (h *Handler) CreateBatch(w http.ResponseWriter, r *http.Request) {
 		req.MarketRegion = models.MarketRegionGlobal
 	}
 
+	if err := validateBatchDocumentRefs(req.TenantID, req.DeclarationOfConformityPath, req.PLICertificateURL); err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	// Persist canonical keys, never a signed URL supplied by a client.
+	req.DeclarationOfConformityPath, _ = batchDocumentKey(req.TenantID, "doc", req.DeclarationOfConformityPath)
+	req.PLICertificateURL, _ = batchDocumentKey(req.TenantID, "pli", req.PLICertificateURL)
+
 	// ===== BATCH CREATION VALIDATION =====
 	// Run all business-rule validations through the shared validator.
 	// This ensures CreateBatch and ValidateBatchCreation are always in sync.
@@ -147,6 +157,24 @@ func (h *Handler) CreateBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Create the batch
+	slog.Debug("CreateBatch", "tenant_id", req.TenantID, "batch_name", req.BatchName, "market_region", req.MarketRegion)
+
+	batch, err := h.repo.CreateBatch(r.Context(), batchCreateRecord(req))
+	if err != nil {
+		if errors.Is(err, repository.ErrReleasedRevisionRequired) {
+			respondError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		slog.Error("Failed to create batch", "error", err)
+		respondError(w, http.StatusInternalServerError, "Failed to create batch: "+sanitizeDBError(err))
+		return
+	}
+
+	respondJSON(w, http.StatusCreated, models.CreateBatchResponse{Batch: batch})
+}
+
+func batchCreateRecord(req models.CreateBatchRequest) repository.CreateBatchRequest {
 	// ===== SECURITY OVERRIDES =====
 	// These are server-side enforcement measures, not validation failures.
 	if req.MarketRegion == models.MarketRegionIndia && req.ProductType == models.ProductTypeBattery {
@@ -225,13 +253,11 @@ func (h *Handler) CreateBatch(w http.ResponseWriter, r *http.Request) {
 	req.Specs.BISNumber = req.BISNumber
 	req.Specs.EPRNumber = req.EPRNumber
 
-	// Create the batch
-	slog.Debug("CreateBatch", "tenant_id", req.TenantID, "batch_name", req.BatchName, "market_region", req.MarketRegion)
-
-	batch, err := h.repo.CreateBatch(r.Context(), repository.CreateBatchRequest{
+	return repository.CreateBatchRequest{
 		TenantID:                    req.TenantID,
 		BatchName:                   req.BatchName,
 		ModelName:                   req.ModelName,
+		ModelRevisionID:             req.ModelRevisionID,
 		ProductType:                 req.ProductType,
 		Specs:                       req.Specs,
 		MarketRegion:                req.MarketRegion,
@@ -246,14 +272,7 @@ func (h *Handler) CreateBatch(w http.ResponseWriter, r *http.Request) {
 		DeclarationOfConformityPath: req.DeclarationOfConformityPath,
 		GTIN:                        req.Specs.GTIN,
 		CarbonFootprintResult:       req.CarbonFootprintResult,
-	})
-	if err != nil {
-		slog.Error("Failed to create batch", "error", err)
-		respondError(w, http.StatusInternalServerError, "Failed to create batch: "+sanitizeDBError(err))
-		return
 	}
-
-	respondJSON(w, http.StatusCreated, models.CreateBatchResponse{Batch: batch})
 }
 
 // ValidateBatchCreation handles POST /api/v1/batches/validate
@@ -297,6 +316,13 @@ func (h *Handler) ValidateBatchCreation(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if r.URL.Query().Get("activation_preview") == "1" {
+		record := batchCreateRecord(req)
+		batch := models.Batch{ModelName: record.ModelName, ProductType: record.ProductType, MarketRegion: record.MarketRegion, Status: models.BatchStatusDraft, Specs: record.Specs, PLICompliant: record.PLICompliant, DomesticValueAdd: record.DomesticValueAdd, ManufacturingStartDate: record.ManufacturingStartDate, ManufacturingEndDate: record.ManufacturingEndDate, CarbonFootprintResult: record.CarbonFootprintResult, CEMarking: record.CEMarking, CarbonPerformanceClass: record.CarbonPerformanceClass, RemovableAndReplaceable: record.RemovableAndReplaceable, NotifiedBodyNumber: record.NotifiedBodyNumber, DeclarationOfConformityPath: record.DeclarationOfConformityPath, GTIN: record.GTIN}
+		w.Header().Set("Cache-Control", "private, no-store")
+		respondJSON(w, http.StatusOK, h.batchService.ValidateActivation(&batch, tenant))
+		return
+	}
 	// Run validation
 	validator := h.batchCreationValidator
 	if validator == nil {
@@ -1038,6 +1064,32 @@ func (h *Handler) PatchBatch(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		respondError(w, http.StatusBadRequest, "Invalid request body")
 		return
+	}
+
+	doc, pli := "", ""
+	if req.DeclarationOfConformityPath != nil {
+		doc = *req.DeclarationOfConformityPath
+	}
+	if value, ok := req.Specs["pli_certificate_url"]; ok {
+		var valid bool
+		pli, valid = value.(string)
+		if !valid {
+			respondError(w, http.StatusBadRequest, "Invalid PLI document reference")
+			return
+		}
+	}
+	if err := validateBatchDocumentRefs(tenantID, doc, pli); err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if req.DeclarationOfConformityPath != nil {
+		key, _ := batchDocumentKey(tenantID, "doc", doc)
+		req.DeclarationOfConformityPath = &key
+	}
+	if _, present := req.Specs["pli_certificate_url"]; present {
+		key, _ := batchDocumentKey(tenantID, "pli", pli)
+		req.Specs["pli_certificate_url"] = key
 	}
 
 	if err := h.repo.PatchBatchDraft(r.Context(), batchID, tenantID, req); err != nil {

@@ -162,10 +162,15 @@ func (h *Handler) GetBatchCompliance(w http.ResponseWriter, r *http.Request) {
 	// compliance run yet) report the same authoritative gaps the activation gate
 	// enforces — otherwise the UI's activation checklist understates what's
 	// actually required. Fall back to the stored result if the engine isn't wired.
+	var activation *services.ActivationComplianceResult
 	score := batch.ComplianceScore
 	var gaps []map[string]interface{}
 	if h.batchService != nil {
 		if tenant, terr := h.repo.GetTenant(r.Context(), tenantID); terr == nil {
+			if batch.Status == models.BatchStatusDraft {
+				result := h.batchService.ValidateActivation(batch, tenant)
+				activation = &result
+			}
 			if result, cerr := h.batchService.EvaluateBatchCompliance(batch, tenant); cerr == nil {
 				score = result.Score
 				_ = json.Unmarshal(result.GapsJSON(), &gaps)
@@ -186,6 +191,7 @@ func (h *Handler) GetBatchCompliance(w http.ResponseWriter, r *http.Request) {
 		"market_region":    batch.MarketRegion,
 		"compliance_score": score,
 		"compliance_gaps":  gaps,
+		"activation":       activation,
 		"gap_count":        len(gaps),
 		"status":           batch.Status,
 	})

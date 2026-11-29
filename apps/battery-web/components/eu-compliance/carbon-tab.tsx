@@ -26,7 +26,7 @@ export default function CarbonTab() {
   const { data: euBatches = [], isLoading } = useEuActiveBatches();
 
   const withFootprint = euBatches.filter((b) => b.carbon_footprint_result && Object.keys(b.carbon_footprint_result).length > 0);
-  const missingDeclaration = euBatches.filter((b) => !b.carbon_footprint_result || Object.keys(b.carbon_footprint_result).length === 0);
+  const missingEstimate = euBatches.filter((b) => !b.carbon_footprint_result || Object.keys(b.carbon_footprint_result).length === 0);
 
   const perKwhValues = withFootprint
     .map((b) => (b.carbon_footprint_result as Record<string, unknown> | null)?.per_kwh_kg_co2e)
@@ -72,7 +72,7 @@ export default function CarbonTab() {
             <p className="text-xs text-muted-foreground">Across {withFootprint.length} batches with a calculated footprint</p>
           </div>
           <div>
-            <p className="text-xs text-muted-foreground mb-2">EU JRC carbon class thresholds</p>
+            <p className="text-xs text-muted-foreground mb-2">Internal screening bands (not a Commission Art. 7 class table)</p>
             <div className="grid grid-cols-7 gap-1">
               {CARBON_CLASS_THRESHOLDS.map((t) => (
                 <div key={t.class} className="text-center">
@@ -87,16 +87,16 @@ export default function CarbonTab() {
         </div>
       </div>
 
-      {missingDeclaration.length > 0 && (
+      {missingEstimate.length > 0 && (
         <div className="border border-amber-500/20 bg-amber-500/5 p-5">
           <div className="flex items-center gap-2 mb-3">
             <AlertTriangle className="h-4 w-4 text-amber-500" />
             <h3 className="text-sm font-medium text-foreground">
-              {missingDeclaration.length} batch{missingDeclaration.length === 1 ? "" : "es"} missing a carbon declaration
+              {missingEstimate.length} batch{missingEstimate.length === 1 ? "" : "es"} without a saved carbon estimate
             </h3>
           </div>
           <ul className="space-y-1.5">
-            {missingDeclaration.slice(0, 10).map((b) => (
+            {missingEstimate.slice(0, 10).map((b) => (
               <li key={b.id} className="flex items-center justify-between text-sm">
                 <span className="text-foreground">{b.batch_name || b.model_name}</span>
                 <Link href={dashboardPathFromPathname(pathname, `batches/${b.id}`)} className="text-primary hover:underline text-xs">
@@ -105,8 +105,8 @@ export default function CarbonTab() {
               </li>
             ))}
           </ul>
-          {missingDeclaration.length > 10 && (
-            <p className="text-xs text-muted-foreground mt-2">+{missingDeclaration.length - 10} more</p>
+          {missingEstimate.length > 10 && (
+            <p className="text-xs text-muted-foreground mt-2">+{missingEstimate.length - 10} more</p>
           )}
         </div>
       )}

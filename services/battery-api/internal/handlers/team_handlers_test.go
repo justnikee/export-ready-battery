@@ -325,6 +325,10 @@ func (f *fakeTeamRepo) CreatePassportsWithEvents(ctx context.Context, passports 
 func (f *fakeTeamRepo) GetPassport(ctx context.Context, id uuid.UUID) (*models.Passport, error) {
 	return nil, nil
 }
+
+func (f *fakeTeamRepo) GetIssuedPassport(ctx context.Context, id uuid.UUID) (*models.Passport, error) {
+	return nil, nil
+}
 func (f *fakeTeamRepo) GetPassportBySerialForTenant(ctx context.Context, tenantID uuid.UUID, serial string) (*models.Passport, error) {
 	return nil, nil
 }
@@ -564,10 +568,10 @@ func (f *fakeTeamRepo) CreateTemplate(ctx context.Context, tenantID uuid.UUID, n
 func (f *fakeTeamRepo) ListTemplates(ctx context.Context, tenantID uuid.UUID) ([]*models.Template, error) {
 	return nil, nil
 }
-func (f *fakeTeamRepo) GetTemplate(ctx context.Context, id uuid.UUID) (*models.Template, error) {
+func (f *fakeTeamRepo) GetTemplate(ctx context.Context, id, tenantID uuid.UUID) (*models.Template, error) {
 	return nil, nil
 }
-func (f *fakeTeamRepo) DeleteTemplate(ctx context.Context, id uuid.UUID) error { return nil }
+func (f *fakeTeamRepo) DeleteTemplate(ctx context.Context, id, tenantID uuid.UUID) error { return nil }
 
 func (f *fakeTeamRepo) CreateTenant(ctx context.Context, companyName string) (*models.Tenant, error) {
 	return nil, nil

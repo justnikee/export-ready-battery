@@ -51,14 +51,21 @@ export default function PublicPassportPage() {
   const accessToken = searchParams?.get("access_token") ?? "";
 
   useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setPassport(null);
+    setErrorKey(null);
+    setErrorDetail(null);
     const fetchPassport = async () => {
       try {
         // Forward access_token so partner/regulator data-access tokens elevate
         // Art. 78 tier (API reads ?access_token=). Without this the page always
         // stays on PUBLIC even when a token is present in the URL.
         const response = await apiAnonymous.get(`/passports/${params.uuid}`, {
+          signal: controller.signal,
           params: accessToken ? { access_token: accessToken } : undefined,
         });
+        if (controller.signal.aborted) return;
         const data = response.data;
 
         // The API returns a tier-aware view (PublicPassportView, PartnerPassportView,
@@ -113,7 +120,7 @@ export default function PublicPassportPage() {
         }
         recordScan(params.uuid as string);
       } catch (err: unknown) {
-        console.error("Failed to fetch passport", err);
+        if (controller.signal.aborted) return;
         const apiError = err as {
           message?: string;
           response?: {
@@ -132,12 +139,13 @@ export default function PublicPassportPage() {
         setErrorDetail(detail);
         setErrorKey(status === 404 ? "error_not_found" : "error_generic");
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
     if (params.uuid) {
       fetchPassport();
     }
+    return () => controller.abort();
   }, [params.uuid, accessToken]);
 
   const recordScan = async (passportId: string) => {

@@ -24,3 +24,10 @@ export const bulkImportBatches = async (file: File): Promise<BulkImportResult> =
   });
   return { ...data, errors: data.errors ?? [] };
 };
+
+export async function previewBatchActivation(payload: Record<string, unknown>, signal: AbortSignal) {
+  const { data } = await api.post<{valid: boolean; missing: string[]; errors: string[]; warnings?: string[]}>(
+    "/batches/validate?activation_preview=1", payload, {signal},
+  );
+  return data;
+}

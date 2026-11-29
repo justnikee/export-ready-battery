@@ -153,7 +153,7 @@ export function ReviewSummary({ formData, onEdit, readiness }: ReviewSummaryProp
             <div>
               <p style={{ fontSize: "12px", color: "#fcd34d", lineHeight: 1.6, marginBottom: "8px" }}>
                 Your compliance setup is incomplete. You can continue to the dashboard, but you
-                won&apos;t be able to create batches until all requirements are met.
+                can create draft batches now. Complete the applicable requirements before activation.
               </p>
               <button
                 type="button"
@@ -203,7 +203,7 @@ export function ReviewSummary({ formData, onEdit, readiness }: ReviewSummaryProp
           onEdit={() => onEdit(2)}
         />
         {formData.epr_registration_number && (
-          <ReviewRow label="EPR Number" value={formData.epr_registration_number} />
+          <ReviewRow label="EPR registration reference (self-reported)" value={formData.epr_registration_number} />
         )}
         {formData.bis_r_number && (
           <ReviewRow label="BIS R-Number" value={formData.bis_r_number} />

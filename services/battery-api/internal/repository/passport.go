@@ -234,10 +234,19 @@ func (r *Repository) CreatePassportsWithEvents(ctx context.Context, passports []
 
 // GetPassport retrieves a passport by UUID
 func (r *Repository) GetPassport(ctx context.Context, id uuid.UUID) (*models.Passport, error) {
+	return r.lookupPassport(ctx, id, false)
+}
+func (r *Repository) GetIssuedPassport(ctx context.Context, id uuid.UUID) (*models.Passport, error) {
+	return r.lookupPassport(ctx, id, true)
+}
+func (r *Repository) lookupPassport(ctx context.Context, id uuid.UUID, issuedOnly bool) (*models.Passport, error) {
 	passport := &models.Passport{}
 
-	query := `SELECT uuid, batch_id, serial_number, manufacture_date, status, created_at, product_type, battery_passport_id 
-	          FROM public.passports WHERE uuid = $1 AND deleted_at IS NULL`
+	query := `SELECT uuid, batch_id, serial_number, manufacture_date, status, created_at, product_type, COALESCE(battery_passport_id, '')
+	          FROM public.passports p WHERE uuid = $1 AND deleted_at IS NULL`
+	if issuedOnly {
+		query += ` AND EXISTS (SELECT 1 FROM public.batches b WHERE b.id=p.batch_id AND b.deleted_at IS NULL AND b.status IN ('ACTIVE','ARCHIVED'))`
+	}
 
 	err := r.db.Pool.QueryRow(ctx, query, id).Scan(
 		&passport.UUID,
@@ -278,16 +287,17 @@ func (r *Repository) GetPassportWithSpecs(ctx context.Context, id uuid.UUID) (*m
 		       COALESCE(bp.epr_registration_number, ''), COALESCE(bp.bis_r_number, ''),
 		       COALESCE(bp.epr_certificate_path, ''), COALESCE(bp.bis_certificate_path, ''), COALESCE(bp.pli_certificate_path, ''),
 		       COALESCE(bp.eu_authorized_representative_name, ''), COALESCE(bp.eu_authorized_representative_address, ''), COALESCE(bp.eu_contact_email, ''),
-		       t.id,
-		       b.carbon_footprint_result
+		       t.id, t.data_visibility,
+		       b.carbon_footprint_result, COALESCE(b.status, 'DRAFT')
 		FROM public.passports p
 		JOIN public.batches b ON p.batch_id = b.id
 		JOIN public.tenants t ON b.tenant_id = t.id
 		LEFT JOIN public.battery_tenant_profiles bp ON bp.tenant_id = t.id
-		WHERE p.uuid = $1 AND p.deleted_at IS NULL
+		WHERE p.uuid = $1 AND p.deleted_at IS NULL AND b.deleted_at IS NULL
 	`
 
 	passport := &models.Passport{}
+	var batchStatus string
 	var batchName string
 	var modelName string
 	var productType models.ProductType
@@ -376,7 +386,9 @@ func (r *Repository) GetPassportWithSpecs(ctx context.Context, id uuid.UUID) (*m
 		&tenant.BatteryProfile.EUAuthorizedRepresentativeAddress,
 		&tenant.BatteryProfile.EUContactEmail,
 		&tenant.ID,
+		&tenant.DataVisibility,
 		&carbonFootprintResultJSON,
+		&batchStatus,
 	)
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -393,16 +405,8 @@ func (r *Repository) GetPassportWithSpecs(ctx context.Context, id uuid.UUID) (*m
 	}
 
 	// If carbon_footprint was not manually entered but a calculator result exists, derive it.
-	if specs.CarbonFootprint == "" && len(carbonFootprintResultJSON) > 0 {
-		var cr struct {
-			TotalKgCO2e  float64 `json:"total_kg_co2e"`
-			PerKWhKgCO2e float64 `json:"per_kwh_kg_co2e"`
-		}
-		if err := json.Unmarshal(carbonFootprintResultJSON, &cr); err != nil {
-			slog.Warn("failed to parse carbon_footprint_result JSON", "error", err, "payload", string(carbonFootprintResultJSON))
-		} else if cr.TotalKgCO2e > 0 {
-			specs.CarbonFootprint = fmt.Sprintf("%.2f kg CO₂e (%.3f kg CO₂e/kWh)", cr.TotalKgCO2e, cr.PerKWhKgCO2e)
-		}
+	if specs.CarbonFootprint == "" {
+		specs.CarbonFootprint = models.StoredCarbonFootprintDescription(carbonFootprintResultJSON)
 	}
 
 	if len(batchSnapshotJSON) > 0 {
@@ -435,23 +439,24 @@ func (r *Repository) GetPassportWithSpecs(ctx context.Context, id uuid.UUID) (*m
 	passport.OwnerID = ownerID
 
 	return &models.PassportWithSpecs{
-		Passport:               passport,
-		BatchName:              batchName,
-		ModelName:              modelName,
-		ProductType:            productType,
-		Specs:                  specs,
-		MarketRegion:           marketRegion,
-		Tenant:                 tenant,
-		ManufacturingStartDate: manufacturingStartDate,
-		ManufacturingEndDate:   manufacturingEndDate,
-		CellSource:             cellSource,
-		BillOfEntryNo:          billOfEntry,
-		CountryOfOrigin:        countryOrigin,
-		DomesticValueAdd:       domesticValueAdd,
-		PLICompliant:           pliCompliant,
-		CustomsDate:            customsDate,
-		HSNCode:                hsnCode,
-		DVASource:              dvaSource,
+		BatchStatus:                 batchStatus,
+		Passport:                    passport,
+		BatchName:                   batchName,
+		ModelName:                   modelName,
+		ProductType:                 productType,
+		Specs:                       specs,
+		MarketRegion:                marketRegion,
+		Tenant:                      tenant,
+		ManufacturingStartDate:      manufacturingStartDate,
+		ManufacturingEndDate:        manufacturingEndDate,
+		CellSource:                  cellSource,
+		BillOfEntryNo:               billOfEntry,
+		CountryOfOrigin:             countryOrigin,
+		DomesticValueAdd:            domesticValueAdd,
+		PLICompliant:                pliCompliant,
+		CustomsDate:                 customsDate,
+		HSNCode:                     hsnCode,
+		DVASource:                   dvaSource,
 		BatteryPassportID:           passport.BatteryPassportID,
 		CEMarking:                   ceMarking,
 		CarbonPerformanceClass:      carbonPerformanceClass,
@@ -660,6 +665,17 @@ func (r *Repository) ApplyLifecycleTransition(ctx context.Context, params models
 		return fmt.Errorf("failed to begin transition transaction: %w", err)
 	}
 	defer tx.Rollback(ctx)
+
+	// Lock the parent before writing the pack event, in issuance lock order.
+	var batchStatus string
+	err = tx.QueryRow(ctx, `SELECT b.status FROM public.batches b JOIN public.passports p ON p.batch_id=b.id
+ WHERE p.uuid=$1 AND p.deleted_at IS NULL AND b.deleted_at IS NULL FOR SHARE OF b`, params.PassportID).Scan(&batchStatus)
+	if err != nil {
+		return fmt.Errorf("check batch eligibility: %w", err)
+	}
+	if batchStatus == models.BatchStatusDraft || ((params.NewStatus == "ACTIVE" || params.NewStatus == "SHIPPED") && batchStatus != models.BatchStatusActive) {
+		return models.ErrBatchActivationRequired
+	}
 
 	if err := insertPassportEvent(ctx, tx, params.Event); err != nil {
 		return err

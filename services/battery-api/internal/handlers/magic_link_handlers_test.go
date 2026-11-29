@@ -41,6 +41,10 @@ func (f *fakeMagicRepo) GetPassportByUUID(ctx context.Context, passportID uuid.U
 	return passport, nil
 }
 
+func (f *fakeMagicRepo) GetIssuedPassport(ctx context.Context, passportID uuid.UUID) (*models.Passport, error) {
+	return f.GetPassportByUUID(ctx, passportID)
+}
+
 func (f *fakeMagicRepo) VerifyPartnerAccess(ctx context.Context, email, partnerCode string) (*repository.VerificationResult, error) {
 	return &repository.VerificationResult{Allowed: true, Tier: "A", CompanyName: "Test", Role: string(models.ActorRoleLogistics)}, nil
 }

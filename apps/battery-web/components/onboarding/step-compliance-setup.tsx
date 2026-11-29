@@ -109,7 +109,7 @@ export function StepComplianceSetup({
             value={formData.epr_registration_number}
             onChange={(v) => onChange("epr_registration_number", v)}
             placeholder="EPR-XXXX-XXXX"
-            helperText="CPCB Extended Producer Responsibility"
+            helperText="Self-reported registration reference. Upload the supporting certificate in Settings."
             error={errors?.epr_registration_number}
           />
           <DocumentUpload

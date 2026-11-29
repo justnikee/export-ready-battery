@@ -37,7 +37,15 @@ func (r *Repository) ListDGFTSchemeConfigs(ctx context.Context) ([]models.DGFTSc
 // --- DGFT Claims ---
 
 func (r *Repository) CreateDGFTClaim(ctx context.Context, claim *models.DGFTClaim) error {
-	docs, err := json.Marshal(claim.Documents)
+	documents := claim.Documents
+	if documents == nil {
+		documents = []models.DGFTClaimDocument{}
+	}
+	generatedFiles := string(claim.GeneratedFiles)
+	if generatedFiles == "" || generatedFiles == "null" {
+		generatedFiles = "[]"
+	}
+	docs, err := json.Marshal(documents)
 	if err != nil {
 		return fmt.Errorf("failed to marshal documents: %w", err)
 	}
@@ -53,7 +61,7 @@ func (r *Repository) CreateDGFTClaim(ctx context.Context, claim *models.DGFTClai
 		claim.ID, claim.TenantID, claim.BatchID, claim.SchemeType, claim.Status,
 		claim.ClaimPeriodStart, claim.ClaimPeriodEnd,
 		claim.HSNCode, claim.DestinationCountry, claim.ExportValueINR, claim.ExportQuantity,
-		claim.EstimatedClaimAmount, claim.ApprovedClaimAmount, docs, claim.GeneratedFiles,
+		claim.EstimatedClaimAmount, claim.ApprovedClaimAmount, string(docs), generatedFiles,
 		claim.DGFTReferenceNo, claim.Notes, claim.CreatedAt, claim.UpdatedAt,
 	)
 	if err != nil {
@@ -138,7 +146,15 @@ func (r *Repository) GetLatestDGFTClaimByBatch(ctx context.Context, batchID, ten
 }
 
 func (r *Repository) UpdateDGFTClaim(ctx context.Context, claim *models.DGFTClaim) error {
-	docs, err := json.Marshal(claim.Documents)
+	documents := claim.Documents
+	if documents == nil {
+		documents = []models.DGFTClaimDocument{}
+	}
+	generatedFiles := string(claim.GeneratedFiles)
+	if generatedFiles == "" || generatedFiles == "null" {
+		generatedFiles = "[]"
+	}
+	docs, err := json.Marshal(documents)
 	if err != nil {
 		return fmt.Errorf("failed to marshal documents: %w", err)
 	}
@@ -154,7 +170,7 @@ func (r *Repository) UpdateDGFTClaim(ctx context.Context, claim *models.DGFTClai
 		claim.ID, claim.TenantID, claim.BatchID, claim.SchemeType, claim.Status,
 		claim.ClaimPeriodStart, claim.ClaimPeriodEnd,
 		claim.HSNCode, claim.DestinationCountry, claim.ExportValueINR, claim.ExportQuantity,
-		claim.EstimatedClaimAmount, claim.ApprovedClaimAmount, docs, claim.GeneratedFiles,
+		claim.EstimatedClaimAmount, claim.ApprovedClaimAmount, string(docs), generatedFiles,
 		claim.DGFTReferenceNo, claim.Notes, time.Now(),
 	)
 	if err != nil {
@@ -235,7 +251,7 @@ func (r *Repository) AddDGFTClaimDocument(ctx context.Context, id, tenantID uuid
 	if err != nil {
 		return fmt.Errorf("failed to marshal document: %w", err)
 	}
-	_, err = r.db.Pool.Exec(ctx, query, id, tenantID, docJSON, time.Now())
+	_, err = r.db.Pool.Exec(ctx, query, id, tenantID, string(docJSON), time.Now())
 	if err != nil {
 		return fmt.Errorf("failed to add document: %w", err)
 	}

@@ -5,7 +5,10 @@ import (
 	"log/slog"
 	"net/http"
 
+	"errors"
+	"github.com/anvayalabs/battery-api/internal/middleware"
 	"github.com/anvayalabs/battery-api/internal/models"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/google/uuid"
 )
@@ -18,9 +21,9 @@ func (h *Handler) CreateTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate required fields
-	if req.TenantID == uuid.Nil {
-		respondError(w, http.StatusBadRequest, "tenant_id is required")
+	tenantID, err := uuid.Parse(middleware.GetTenantID(r.Context()))
+	if err != nil || tenantID == uuid.Nil {
+		respondError(w, http.StatusUnauthorized, "Workspace authentication required")
 		return
 	}
 	if req.Name == "" {
@@ -35,8 +38,13 @@ func (h *Handler) CreateTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	template, err := h.repo.CreateTemplate(r.Context(), req.TenantID, req.Name, req.ProductType, req.MarketRegion, req.Specs)
+	template, err := h.repo.CreateTemplate(r.Context(), tenantID, req.Name, req.ProductType, req.MarketRegion, req.Specs)
 	if err != nil {
+		var dbErr *pgconn.PgError
+		if errors.As(err, &dbErr) && dbErr.Code == "23505" {
+			respondError(w, http.StatusConflict, "A template with this name already exists")
+			return
+		}
 		slog.Error("Failed to create template", "error", err)
 		respondError(w, http.StatusInternalServerError, "Failed to create template")
 		return
@@ -49,15 +57,9 @@ func (h *Handler) CreateTemplate(w http.ResponseWriter, r *http.Request) {
 
 // ListTemplates handles GET /api/v1/templates?tenant_id=xxx
 func (h *Handler) ListTemplates(w http.ResponseWriter, r *http.Request) {
-	tenantIDStr := r.URL.Query().Get("tenant_id")
-	if tenantIDStr == "" {
-		respondError(w, http.StatusBadRequest, "tenant_id query parameter is required")
-		return
-	}
-
-	tenantID, err := uuid.Parse(tenantIDStr)
-	if err != nil {
-		respondError(w, http.StatusBadRequest, "Invalid tenant_id format")
+	tenantID, err := uuid.Parse(middleware.GetTenantID(r.Context()))
+	if err != nil || tenantID == uuid.Nil {
+		respondError(w, http.StatusUnauthorized, "Workspace authentication required")
 		return
 	}
 	productTypeQuery := r.URL.Query().Get("product_type")
@@ -94,6 +96,11 @@ func (h *Handler) ListTemplates(w http.ResponseWriter, r *http.Request) {
 
 // GetTemplate handles GET /api/v1/templates/{id}
 func (h *Handler) GetTemplate(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := uuid.Parse(middleware.GetTenantID(r.Context()))
+	if err != nil || tenantID == uuid.Nil {
+		respondError(w, http.StatusUnauthorized, "Workspace authentication required")
+		return
+	}
 	idStr := r.PathValue("id")
 	id, err := uuid.Parse(idStr)
 	if err != nil {
@@ -101,7 +108,7 @@ func (h *Handler) GetTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	template, err := h.repo.GetTemplate(r.Context(), id)
+	template, err := h.repo.GetTemplate(r.Context(), id, tenantID)
 	if err != nil {
 		if err.Error() == "template not found" {
 			respondError(w, http.StatusNotFound, "Template not found")
@@ -119,6 +126,11 @@ func (h *Handler) GetTemplate(w http.ResponseWriter, r *http.Request) {
 
 // DeleteTemplate handles DELETE /api/v1/templates/{id}
 func (h *Handler) DeleteTemplate(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := uuid.Parse(middleware.GetTenantID(r.Context()))
+	if err != nil || tenantID == uuid.Nil {
+		respondError(w, http.StatusUnauthorized, "Workspace authentication required")
+		return
+	}
 	idStr := r.PathValue("id")
 	id, err := uuid.Parse(idStr)
 	if err != nil {
@@ -126,7 +138,7 @@ func (h *Handler) DeleteTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = h.repo.DeleteTemplate(r.Context(), id)
+	err = h.repo.DeleteTemplate(r.Context(), id, tenantID)
 	if err != nil {
 		if err.Error() == "template not found" {
 			respondError(w, http.StatusNotFound, "Template not found")

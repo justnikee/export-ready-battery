@@ -1,5 +1,6 @@
 "use client";
 
+import { isAxiosError } from "axios";
 import { useState, useEffect, useCallback } from "react";
 import {
   Dialog,
@@ -125,6 +126,8 @@ export default function DGFTClaimFormDialog({
 
   const selectedScheme = schemes.find((s) => s.scheme_type === schemeType);
 
+  useEffect(() => { setEstimatedAmount(null); }, [schemeType, exportValue, exportQuantity, selectedScheme?.default_rate]);
+
   const calculateEstimate = async () => {
     if (!schemeType || !exportValue) {
       toast.error("Select a scheme and enter export value");
@@ -154,6 +157,7 @@ export default function DGFTClaimFormDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (step !== 4 || saving) return;
     if (!schemeType || !periodStart || !periodEnd) {
       toast.error("Scheme and claim period are required");
       return;
@@ -178,8 +182,8 @@ export default function DGFTClaimFormDialog({
       toast.success("Claim draft created");
       onSaved();
       onOpenChange(false);
-    } catch {
-      toast.error("Failed to create claim");
+    } catch (err) {
+      toast.error(isAxiosError(err) ? err.response?.data?.error || "Failed to create claim" : "Failed to create claim");
     } finally {
       setSaving(false);
     }
@@ -418,7 +422,7 @@ export default function DGFTClaimFormDialog({
                   <div>₹{parseFloat(exportValue || "0").toLocaleString("en-IN")}</div>
                   <div className="text-muted-foreground">Estimated Claim</div>
                   <div className="font-medium text-primary">
-                    ₹{(estimatedAmount ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    {estimatedAmount === null ? "Not calculated" : `₹${estimatedAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
                   </div>
                 </div>
               </div>
@@ -442,11 +446,14 @@ export default function DGFTClaimFormDialog({
                 Cancel
               </Button>
               {step < 4 ? (
-                <Button type="button" onClick={() => setStep(step + 1)} disabled={!canProceed()}>
+                <Button key="next" type="button" onClick={(event) => {
+                  event.preventDefault();
+                  setStep(step + 1);
+                }} disabled={!canProceed()}>
                   Next
                 </Button>
               ) : (
-                <Button type="submit" disabled={saving}>
+                <Button key="create-draft" type="submit" disabled={saving}>
                   {saving ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
                   Create Draft
                 </Button>

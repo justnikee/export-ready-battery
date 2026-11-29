@@ -550,6 +550,14 @@ func (m *MockRepository) GetPassport(ctx context.Context, id uuid.UUID) (*models
 	return args.Get(0).(*models.Passport), args.Error(1)
 }
 
+func (m *MockRepository) GetIssuedPassport(ctx context.Context, id uuid.UUID) (*models.Passport, error) {
+	args := m.Called(ctx, id)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*models.Passport), args.Error(1)
+}
+
 func (m *MockRepository) GetPassportWithSpecs(ctx context.Context, id uuid.UUID) (*models.PassportWithSpecs, error) {
 	args := m.Called(ctx, id)
 	if args.Get(0) == nil {
@@ -971,16 +979,16 @@ func (m *MockRepository) ListTemplates(ctx context.Context, tenantID uuid.UUID) 
 	return args.Get(0).([]*models.Template), args.Error(1)
 }
 
-func (m *MockRepository) GetTemplate(ctx context.Context, id uuid.UUID) (*models.Template, error) {
-	args := m.Called(ctx, id)
+func (m *MockRepository) GetTemplate(ctx context.Context, id, tenantID uuid.UUID) (*models.Template, error) {
+	args := m.Called(ctx, id, tenantID)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*models.Template), args.Error(1)
 }
 
-func (m *MockRepository) DeleteTemplate(ctx context.Context, id uuid.UUID) error {
-	args := m.Called(ctx, id)
+func (m *MockRepository) DeleteTemplate(ctx context.Context, id, tenantID uuid.UUID) error {
+	args := m.Called(ctx, id, tenantID)
 	return args.Error(0)
 }
 
@@ -2212,4 +2220,13 @@ func (m *MockRepository) GetReleaseEvidenceDownload(ctx context.Context, tenantI
 	args := m.Called(ctx, tenantID, revisionID)
 	item, _ := args.Get(0).(models.ReleaseEvidenceRevision)
 	return item, args.Error(1)
+}
+
+func (m *MockRepository) ActivateBatchAtomic(ctx context.Context, batchID, tenantID uuid.UUID, prepare PrepareIssuance) (int, error) {
+	args := m.Called(ctx, batchID, tenantID, prepare)
+	return args.Int(0), args.Error(1)
+}
+func (m *MockRepository) InsertPassportsAtomic(ctx context.Context, batchID, tenantID uuid.UUID, expectedStatus string, passports []*models.Passport, events []*models.PassportEvent, prepare PrepareIssuance) (int, error) {
+	args := m.Called(ctx, batchID, tenantID, expectedStatus, passports, events, prepare)
+	return args.Int(0), args.Error(1)
 }

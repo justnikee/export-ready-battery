@@ -27,6 +27,35 @@ func (h *Handler) ListDGFTSchemeConfigs(w http.ResponseWriter, r *http.Request) 
 	respondJSON(w, http.StatusOK, map[string]any{"schemes": configs})
 }
 
+func (h *Handler) validateClaimDraft(w http.ResponseWriter, r *http.Request, tenantID uuid.UUID, input models.DGFTClaimInput) bool {
+	start, err := time.Parse(time.DateOnly, input.ClaimPeriodStart)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "Enter a valid claim period start date")
+		return false
+	}
+	end, err := time.Parse(time.DateOnly, input.ClaimPeriodEnd)
+	if err != nil || end.Before(start) {
+		respondError(w, http.StatusBadRequest, "Claim period end must be a valid date on or after the start")
+		return false
+	}
+	if input.ExportValueINR < 0 || input.ExportQuantity < 0 {
+		respondError(w, http.StatusBadRequest, "Export value and quantity must be non-negative")
+		return false
+	}
+	if input.BatchID != nil {
+		id, err := uuid.Parse(*input.BatchID)
+		if err != nil {
+			respondError(w, http.StatusBadRequest, "Invalid linked batch")
+			return false
+		}
+		if _, err := h.repo.GetBatch(r.Context(), id, tenantID); err != nil {
+			respondError(w, http.StatusNotFound, "Linked batch unavailable in this workspace")
+			return false
+		}
+	}
+	return true
+}
+
 // CreateDGFTClaim handles POST /api/v1/dgft-claims
 func (h *Handler) CreateDGFTClaim(w http.ResponseWriter, r *http.Request) {
 	tenantIDStr := middleware.GetTenantID(r.Context())
@@ -47,6 +76,9 @@ func (h *Handler) CreateDGFTClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.validateClaimDraft(w, r, tenantID, req) {
+		return
+	}
 	// Fetch scheme config for rate
 	configs, err := h.repo.ListDGFTSchemeConfigs(r.Context())
 	if err != nil {
@@ -190,6 +222,9 @@ func (h *Handler) UpdateDGFTClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.validateClaimDraft(w, r, tenantID, req) {
+		return
+	}
 	// Recalculate estimated amount
 	configs, err := h.repo.ListDGFTSchemeConfigs(r.Context())
 	if err != nil {
@@ -295,7 +330,6 @@ func (h *Handler) SubmitDGFTClaim(w http.ResponseWriter, r *http.Request) {
 
 	respondJSON(w, http.StatusOK, map[string]string{"status": "submitted"})
 }
-
 
 // ExportClaimPDF handles GET /api/v1/dgft-claims/{id}/export/pdf
 func (h *Handler) ExportClaimPDF(w http.ResponseWriter, r *http.Request) {

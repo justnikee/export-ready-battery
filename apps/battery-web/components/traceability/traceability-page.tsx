@@ -196,9 +196,9 @@ function LotDetails({ workspace, id, select }: { workspace: string; id: string; 
   );
 }
 
-function Traceability({ workspace }: { workspace: string }) {
+function Traceability({ workspace, initialPack }: { workspace: string; initialPack?: string }) {
   const [mode, setMode] = useState<"pack" | "lot">("pack");
-  const [selection, setSelection] = useState<Lookup>();
+  const [selection, setSelection] = useState<Lookup | undefined>(initialPack ? {kind: "pack", value: initialPack} : undefined);
   const select = (lookup: Lookup) => {
     setMode(lookup.kind === "pack" || lookup.kind === "serial" ? "pack" : "lot");
     setSelection(lookup);
@@ -223,13 +223,13 @@ function Traceability({ workspace }: { workspace: string }) {
   );
 }
 
-export default function TraceabilityPage() {
+export default function TraceabilityPage({ initialPack }: { initialPack?: string } = {}) {
   const { user, loading } = useAuth();
   const workspace = user ? `${user.tenant_id}:${user.id}` : undefined;
   return (
     <main className="mx-auto max-w-6xl space-y-5 p-6">
       <h1 className="text-2xl font-medium tracking-tight">Traceability</h1>
-      {workspace ? <Traceability key={workspace} workspace={workspace} />
+      {workspace ? <Traceability initialPack={initialPack} key={workspace + (initialPack ?? "")} workspace={workspace} />
         : <p role="status">{loading ? "Loading workspace…" : "Sign in to look up traceability records."}</p>}
     </main>
   );

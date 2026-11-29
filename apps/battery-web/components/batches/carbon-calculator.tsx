@@ -28,6 +28,7 @@ interface CarbonBreakdown {
  cell_production_kg_co2e: number
  cell_energy_kg_co2e: number
  assembly_kg_co2e: number
+ eol_recycling_kg_co2e?: number
  transport_kg_co2e: number
 }
 
@@ -244,7 +245,7 @@ export function CarbonCalculator({ batchId, chemistry, capacity, weight, existin
  try {
  await api.post(`/batches/${targetBatchId}/carbon`, result)
  toast.success("Carbon footprint saved to batch", {
- description: `Class ${result.carbon_class} · This result will be used for EU compliance declarations.`,
+ description: `Internal band ${result.carbon_class} · screening estimate, not a PEFCR Art. 7 declaration.`,
  })
  onResultSaved?.()
  } catch (error: unknown) {
@@ -266,6 +267,7 @@ export function CarbonCalculator({ batchId, chemistry, capacity, weight, existin
  { label: "Cell Production", value: result.breakdown.cell_production_kg_co2e, color: "bg-blue-500/100", icon: Atom },
  { label: "Cell Energy", value: result.breakdown.cell_energy_kg_co2e, color: "bg-cyan-500", icon: Zap },
  { label: "Assembly", value: result.breakdown.assembly_kg_co2e, color: "bg-amber-500/100", icon: Factory },
+ ...(result.breakdown.eol_recycling_kg_co2e !== undefined ? [{ label: "End-of-life recycling", value: result.breakdown.eol_recycling_kg_co2e, color: "bg-green-500", icon: Factory }] : []),
  { label: "Transport", value: result.breakdown.transport_kg_co2e, color: "bg-rose-500", icon: Truck },
  ] : []
 
@@ -292,7 +294,7 @@ export function CarbonCalculator({ batchId, chemistry, capacity, weight, existin
  </Button>
  </div>
  <CardDescription className="text-muted-foreground">
- EU Battery Regulation 2023/1542 Article 7 — JRC methodology carbon footprint declaration
+ Screening estimate for pack carbon. Not PEFCR, not an Article 7 declaration, not a Commission class.
  </CardDescription>
  </CardHeader>
 
@@ -450,7 +452,7 @@ export function CarbonCalculator({ batchId, chemistry, capacity, weight, existin
  <div className="text-2xl text-blue-500">{result.per_kwh_kg_co2e.toFixed(2)} <span className="text-sm font-normal">kg CO₂e / kWh</span></div>
  </div>
  <div className="p-4 bg-amber-500/10 rounded-lg">
- <div className="text-xs text-amber-600 uppercase tracking-wider mb-1">Performance Class</div>
+ <div className="text-xs text-amber-600 uppercase tracking-wider mb-1">Internal screening band</div>
  <div className="text-2xl text-amber-600">{result.carbon_class} <span className="text-sm font-normal">/ G</span></div>
  </div>
  </div>
@@ -482,8 +484,8 @@ export function CarbonCalculator({ batchId, chemistry, capacity, weight, existin
  <div className="flex items-start gap-2">
  <Info className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
  <div>
- <div className="text-xs text-muted-foreground uppercase tracking-wider font-medium mb-1">Declaration</div>
- <p className="text-sm text-foreground leading-relaxed">{result.declaration_text}</p>
+ <div className="text-xs text-muted-foreground uppercase tracking-wider font-medium mb-1">Screening estimate</div>
+ <p className="text-sm text-foreground leading-relaxed">{result.methodology === "SCREENING_ESTIMATE" ? result.declaration_text : "Historical estimate based on the recorded calculation inputs and factors."}</p>
  <p className="text-xs text-muted-foreground mt-2">Methodology: {result.methodology} · Calculated: {new Date(result.calculation_date).toLocaleDateString()}</p>
  </div>
  </div>
