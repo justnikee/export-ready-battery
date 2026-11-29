@@ -26,6 +26,7 @@ export function ModelRevisionPicker() {
     const revision = revisions.find(r => r.id === id);
     if (revision && detail.data) {
       setValue("modelName", detail.data.model.name, { shouldDirty: true });
+      setValue("batteryCategory", revision.specs.battery_category ?? "", { shouldDirty: true });
       for (const key of ["chemistry", "voltage", "capacity"] as const) {
         setValue(key, revision.specs[key], { shouldDirty: true });
       }
