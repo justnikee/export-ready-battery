@@ -56,7 +56,7 @@ export function CertificateExpiryChart({ data }: CertificateExpiryChartProps) {
     return (
       <div className="flex flex-col items-center justify-center py-12 text-center text-sm text-muted-foreground space-y-2">
         <AlertCircle className="h-8 w-8 text-amber-500/50" />
-        <span>No certificate expiry risk detected.</span>
+        <span>No certificate review reminders.</span>
       </div>
     );
   }
@@ -101,21 +101,21 @@ export function CertificateExpiryChart({ data }: CertificateExpiryChartProps) {
 
           <Bar
             dataKey="expiring_30d"
-            name="Expiring ≤30d"
+            name="Review within 30 days"
             fill="#f59e0b"
             radius={[4, 4, 0, 0]}
             maxBarSize={40}
           />
           <Bar
             dataKey="expiring_7d"
-            name="Expiring ≤7d"
+            name="Review within 7 days"
             fill="#ef4444"
             radius={[4, 4, 0, 0]}
             maxBarSize={40}
           />
           <Bar
             dataKey="expired"
-            name="Expired"
+            name="Review due"
             fill="#b91c1c"
             radius={[4, 4, 0, 0]}
             maxBarSize={40}

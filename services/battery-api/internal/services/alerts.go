@@ -15,8 +15,8 @@ import (
 
 // AlertService generates and manages proactive compliance alerts.
 type AlertService struct {
-	repo          repository.RepositoryInterface
-	emailService  *EmailService
+	repo         repository.RepositoryInterface
+	emailService *EmailService
 }
 
 // NewAlertService creates an alert service.
@@ -88,29 +88,18 @@ func (s *AlertService) CheckCertificateExpiries(ctx context.Context, warningWind
 					continue
 				}
 
-				severity := "WARNING"
+				title := fmt.Sprintf("%s document review due soon", check.certName)
 				if daysUntil <= 0 {
-					severity = "CRITICAL"
-					daysUntil = 0
+					title = fmt.Sprintf("%s document review due", check.certName)
 				}
-
-				title := fmt.Sprintf("%s certificate expiring soon", check.certName)
-				if daysUntil <= 0 {
-					title = fmt.Sprintf("%s certificate has expired", check.certName)
-				}
-
-				message := fmt.Sprintf("Batch '%s' — %s certificate issued on %s expires in %d days (%s). Please renew before expiry.",
-					batch.BatchName, check.certName, check.date, daysUntil, expiryDate.Format("2006-01-02"))
-				if daysUntil <= 0 {
-					message = fmt.Sprintf("Batch '%s' — %s certificate issued on %s has expired (%s). Please renew immediately.",
-					batch.BatchName, check.certName, check.date, expiryDate.Format("2006-01-02"))
-				}
+				message := fmt.Sprintf("Batch '%s' — review %s by %s based on its recorded date (%s). Check the source document for any stated expiry.",
+					batch.BatchName, check.certName, expiryDate.Format("2006-01-02"), check.date)
 
 				alert := &models.TenantAlert{
 					ID:           uuid.New().String(),
 					TenantID:     batch.TenantID.String(),
 					AlertType:    "CERTIFICATE_EXPIRY",
-					Severity:     severity,
+					Severity:     "WARNING",
 					Title:        title,
 					Message:      message,
 					ResourceType: "BATCH",
@@ -241,15 +230,15 @@ func (s *AlertService) CreateDGFTClaimAlert(ctx context.Context, tenantID uuid.U
 	}
 
 	alert := &models.TenantAlert{
-		ID:        uuid.New().String(),
-		TenantID:  tenantID.String(),
-		AlertType: "DGFT_CLAIM_STATUS",
-		Severity:  severity,
-		Title:     title,
-		Message:   message,
+		ID:           uuid.New().String(),
+		TenantID:     tenantID.String(),
+		AlertType:    "DGFT_CLAIM_STATUS",
+		Severity:     severity,
+		Title:        title,
+		Message:      message,
 		ResourceType: "DGFT_CLAIM",
 		ResourceID:   &claimID,
-		CreatedAt: now,
+		CreatedAt:    now,
 	}
 
 	if err := s.repo.CreateAlert(ctx, alert); err != nil {
@@ -263,15 +252,15 @@ func (s *AlertService) CreateDGFTClaimAlert(ctx context.Context, tenantID uuid.U
 func (s *AlertService) CreateSupplierDocumentAlert(ctx context.Context, tenantID uuid.UUID, supplierID, supplierName, docType string) error {
 	now := time.Now()
 	alert := &models.TenantAlert{
-		ID:        uuid.New().String(),
-		TenantID:  tenantID.String(),
-		AlertType: "SUPPLIER_DOCUMENT_UPLOAD",
-		Severity:  "INFO",
-		Title:     fmt.Sprintf("New %s from %s", docType, supplierName),
-		Message:   fmt.Sprintf("Supplier '%s' uploaded a new %s document. Please review and approve.", supplierName, docType),
+		ID:           uuid.New().String(),
+		TenantID:     tenantID.String(),
+		AlertType:    "SUPPLIER_DOCUMENT_UPLOAD",
+		Severity:     "INFO",
+		Title:        fmt.Sprintf("New %s from %s", docType, supplierName),
+		Message:      fmt.Sprintf("Supplier '%s' uploaded a new %s document. Please review and approve.", supplierName, docType),
 		ResourceType: "SUPPLIER_DOCUMENT",
 		ResourceID:   &supplierID,
-		CreatedAt: now,
+		CreatedAt:    now,
 	}
 
 	if err := s.repo.CreateAlert(ctx, alert); err != nil {
@@ -285,15 +274,15 @@ func (s *AlertService) CreateSupplierDocumentAlert(ctx context.Context, tenantID
 func (s *AlertService) CreateSupplierInvitationAlert(ctx context.Context, tenantID uuid.UUID, supplierID, supplierName string) error {
 	now := time.Now()
 	alert := &models.TenantAlert{
-		ID:        uuid.New().String(),
-		TenantID:  tenantID.String(),
-		AlertType: "SUPPLIER_JOINED",
-		Severity:  "INFO",
-		Title:     fmt.Sprintf("%s joined your supplier portal", supplierName),
-		Message:   fmt.Sprintf("Supplier '%s' has accepted your invitation and can now upload documents.", supplierName),
+		ID:           uuid.New().String(),
+		TenantID:     tenantID.String(),
+		AlertType:    "SUPPLIER_JOINED",
+		Severity:     "INFO",
+		Title:        fmt.Sprintf("%s joined your supplier portal", supplierName),
+		Message:      fmt.Sprintf("Supplier '%s' has accepted your invitation and can now upload documents.", supplierName),
 		ResourceType: "SUPPLIER",
 		ResourceID:   &supplierID,
-		CreatedAt: now,
+		CreatedAt:    now,
 	}
 
 	if err := s.repo.CreateAlert(ctx, alert); err != nil {

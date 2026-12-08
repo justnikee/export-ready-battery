@@ -17,6 +17,7 @@ import (
 	"github.com/anvayalabs/battery-api/internal/services"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // sanitizeBatchName removes unsafe characters from batch names used in filenames
@@ -77,9 +78,18 @@ func parseMarketRegionFilter(raw string) ([]string, error) {
 
 // CreateBatch handles POST /api/v1/batches with dual-mode validation
 func (h *Handler) CreateBatch(w http.ResponseWriter, r *http.Request) {
-	var req models.CreateBatchRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var body struct {
+		models.CreateBatchRequest
+		WizardDraft *repository.BatchWizardDraftRef `json:"wizard_draft"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		respondError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+
+	req := body.CreateBatchRequest
+	if body.WizardDraft != nil && (body.WizardDraft.ID == uuid.Nil || body.WizardDraft.Version <= 0) {
+		respondError(w, http.StatusBadRequest, "Invalid workspace draft reference")
 		return
 	}
 
@@ -160,8 +170,14 @@ func (h *Handler) CreateBatch(w http.ResponseWriter, r *http.Request) {
 	// Create the batch
 	slog.Debug("CreateBatch", "tenant_id", req.TenantID, "batch_name", req.BatchName, "market_region", req.MarketRegion)
 
-	batch, err := h.repo.CreateBatch(r.Context(), batchCreateRecord(req))
+	record := batchCreateRecord(req)
+	record.WizardDraft = body.WizardDraft
+	batch, err := h.repo.CreateBatch(r.Context(), record)
 	if err != nil {
+		if errors.Is(err, repository.ErrBatchWizardDraftChanged) {
+			respondError(w, http.StatusConflict, err.Error())
+			return
+		}
 		if errors.Is(err, repository.ErrReleasedRevisionRequired) {
 			respondError(w, http.StatusUnprocessableEntity, err.Error())
 			return
@@ -175,6 +191,7 @@ func (h *Handler) CreateBatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func batchCreateRecord(req models.CreateBatchRequest) repository.CreateBatchRequest {
+	req.Specs.CertificationDeclarations = nil
 	// ===== SECURITY OVERRIDES =====
 	// These are server-side enforcement measures, not validation failures.
 	if req.MarketRegion == models.MarketRegionIndia && req.ProductType == models.ProductTypeBattery {
@@ -440,9 +457,17 @@ func (h *Handler) GetBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get passport count for this batch
-	count, _ := h.repo.CountPassportsByBatch(r.Context(), id)
+	if batch.ModelRevisionID != nil {
+		_, link, err := h.repo.GetBatteryModelRevision(r.Context(), tenantID, *batch.ModelRevisionID)
+		if err != nil {
+			slog.Error("Could not load the batch's linked model revision", "error", err)
+		} else {
+			batch.ModelRevision = &link
+		}
+	}
 
+	count, _ := h.repo.CountPassportsByBatch(r.Context(), id)
+	w.Header().Set("Cache-Control", "private, no-store")
 	respondJSON(w, http.StatusOK, map[string]interface{}{
 		"batch":          batch,
 		"passport_count": count,
@@ -1012,6 +1037,7 @@ func (h *Handler) DuplicateBatch(w http.ResponseWriter, r *http.Request) {
 	newBatch, err := h.repo.CreateBatch(r.Context(), repository.CreateBatchRequest{
 		TenantID:                    originalBatch.TenantID,
 		BatchName:                   newBatchName,
+		ModelRevisionID:             originalBatch.ModelRevisionID,
 		ModelName:                   originalBatch.ModelName,
 		Specs:                       originalBatch.Specs,
 		MarketRegion:                originalBatch.MarketRegion,
@@ -1042,6 +1068,39 @@ func (h *Handler) DuplicateBatch(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// DeclareBatchCertification accepts explicit operator confirmation for AIS claims.
+func (h *Handler) DeclareBatchCertification(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := parseTenantID(r)
+	actor, actorErr := uuid.Parse(middleware.GetUserID(r.Context()))
+	if err != nil || actorErr != nil || actor == uuid.Nil {
+		respondError(w, http.StatusUnauthorized, "Workspace editor authentication required")
+		return
+	}
+	batchID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil || batchID == uuid.Nil {
+		respondError(w, http.StatusBadRequest, "Invalid batch ID")
+		return
+	}
+	var body struct {
+		Certification string `json:"certification"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil ||
+		(body.Certification != "AIS-156" && body.Certification != "AIS-038") {
+		respondError(w, http.StatusBadRequest, "Select a supported certification to declare")
+		return
+	}
+	err = h.repo.DeclareBatchCertification(r.Context(), tenantID, batchID, actor, body.Certification)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		respondError(w, http.StatusNotFound, "Draft batch unavailable")
+	case err != nil:
+		slog.Error("Could not save certification declaration", "error", err)
+		respondError(w, http.StatusInternalServerError, "Could not save certification declaration")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 // PatchBatch handles PATCH /api/v1/batches/{id}
 // Allows partial updates to a DRAFT batch (specs merge + metadata fields).
 // Returns 409 if the batch is not in DRAFT status.
@@ -1063,6 +1122,11 @@ func (h *Handler) PatchBatch(w http.ResponseWriter, r *http.Request) {
 	var req models.PatchBatchRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		respondError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+
+	if _, exists := req.Specs["certification_declarations"]; exists {
+		respondError(w, http.StatusBadRequest, "Use the certification declaration action")
 		return
 	}
 

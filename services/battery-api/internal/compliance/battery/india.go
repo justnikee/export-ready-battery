@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/anvayalabs/battery-api/internal/compliance"
 	"github.com/anvayalabs/battery-api/internal/models"
 	"github.com/anvayalabs/battery-api/internal/repository"
@@ -352,6 +354,12 @@ func (v *IndiaValidator) ValidateBatch(batch *models.Batch, tenant *models.Tenan
 		hasAIS156 := false
 		hasAIS038 := false
 		for _, cert := range batch.Specs.Certifications {
+			if batch.Status == models.BatchStatusDraft {
+				declaration := batch.Specs.CertificationDeclarations[cert]
+				if declaration.By == uuid.Nil || declaration.At.IsZero() {
+					continue
+				}
+			}
 			switch cert {
 			case "AIS-156":
 				hasAIS156 = true

@@ -130,6 +130,7 @@ export function useBatchDetail(batchId: string, pathname: string) {
       setComplianceScore(res.data.compliance_score ?? null);
       setComplianceGaps(res.data.compliance_gaps ?? []);
     } catch {
+      setServerReadiness(null);
       toast.error("Failed to load compliance data");
     } finally {
       setComplianceLoading(false);
@@ -668,9 +669,12 @@ export function useBatchDetail(batchId: string, pathname: string) {
 
   const reviewPublication = useCallback(async () => {
     if (!batch || !user || publicationInProgress.current) return;
-    // Same merged view as the checklist, so the preflight can't pass while the
-    // backend gate would reject.
-    const preflight = serverReadiness?.batchId === batchId ? serverReadiness : mergeActivationBlockers(getActivationBlockers(batch, user), complianceGaps);
+    if (serverReadiness?.batchId !== batchId) {
+      await fetchCompliance();
+      toast.info("Review the refreshed publication requirements before continuing.");
+      return;
+    }
+    const preflight = serverReadiness;
     if (preflight.blocking.length > 0) {
       toast.error(
         <div className="space-y-2">
@@ -714,7 +718,7 @@ export function useBatchDetail(batchId: string, pathname: string) {
       publicationInProgress.current = false;
       setActivating(false);
     }
-  }, [batch, batchId, user, queryClient, complianceGaps, serverReadiness]);
+  }, [batch, batchId, user, queryClient, fetchCompliance, serverReadiness]);
 
   const handleActivateBatch = useCallback(async () => {
     if (!publicationQuote || publicationInProgress.current ||

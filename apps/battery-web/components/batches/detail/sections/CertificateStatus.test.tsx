@@ -72,7 +72,7 @@ describe("CertificateStatus", () => {
         getCertificateExpiry={mockGetCertificateExpiry}
       />,
     );
-    expect(screen.getAllByText("365d left").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Review in 365 days").length).toBeGreaterThan(0);
   });
 
   it("shows expired badge for expired certs", () => {
@@ -82,7 +82,7 @@ describe("CertificateStatus", () => {
         getCertificateExpiry={mockGetExpired}
       />,
     );
-    expect(screen.getAllByText("Expired").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Review due").length).toBeGreaterThan(0);
   });
 
   it("shows warning badge for expiring certs", () => {
@@ -92,6 +92,6 @@ describe("CertificateStatus", () => {
         getCertificateExpiry={mockGetWarning}
       />,
     );
-    expect(screen.getAllByText("30d left").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Review in 30 days").length).toBeGreaterThan(0);
   });
 });

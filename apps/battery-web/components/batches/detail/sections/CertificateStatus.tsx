@@ -38,17 +38,17 @@ function CertCard({
     valid: {
       bg: "bg-emerald-500/5",
       badge: "bg-emerald-500/10 text-emerald-500",
-      label: daysRemaining ? `${daysRemaining}d left` : "Valid",
+      label: daysRemaining ? `Review in ${daysRemaining} days` : "Recorded",
     },
     warning: {
       bg: "bg-amber-500/5",
       badge: "bg-amber-500/10 text-amber-500",
-      label: daysRemaining ? `${daysRemaining}d left` : "Expiring soon",
+      label: daysRemaining ? `Review in ${daysRemaining} days` : "Review due soon",
     },
     expired: {
       bg: "bg-red-500/5",
       badge: "bg-red-500/10 text-red-500",
-      label: "Expired",
+      label: "Review due",
     },
     unset: {
       bg: "bg-muted",

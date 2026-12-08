@@ -411,9 +411,9 @@ func (r *Repository) GetActionFeed(ctx context.Context, tenantID uuid.UUID) ([]m
 			-- 1. Cert Expiry
 			SELECT 
 				'CERT_EXPIRY' AS type,
-				'Certificate ' || cert_type || ' for Batch ' || batch_name || ' is expiring soon' AS title,
+				'Certificate ' || cert_type || ' for Batch ' || batch_name || ' is due for review' AS title,
 				id AS batch_id,
-				CASE WHEN expiry_date <= NOW() THEN 'ERROR' ELSE 'WARNING' END AS severity,
+				'WARNING' AS severity,
 				expiry_date AS due_date
 			FROM (
 				SELECT id, batch_name, 'BIS IS 16046' AS cert_type, (specs->>'bis_certificate_issue_date')::date + INTERVAL '24 months' AS expiry_date FROM public.batches WHERE tenant_id = $1 AND status = 'ACTIVE' AND specs->>'bis_certificate_issue_date' != ''

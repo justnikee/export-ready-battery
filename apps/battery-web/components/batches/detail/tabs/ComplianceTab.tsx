@@ -213,9 +213,7 @@ function GapFixRow({
   }
 
   // Declare AIS certifications
-  if (normalized === "specs.certifications: AIS-156") {
-    const certs = batch.specs?.certifications || [];
-    if (certs.includes("AIS-156")) return null;
+  if (batch.status === "DRAFT" && normalized === "specs.certifications: AIS-156") {
     return (
       <Button
         size="sm"
@@ -228,9 +226,7 @@ function GapFixRow({
       </Button>
     );
   }
-  if (normalized === "specs.certifications: AIS-038") {
-    const certs = batch.specs?.certifications || [];
-    if (certs.includes("AIS-038")) return null;
+  if (batch.status === "DRAFT" && normalized === "specs.certifications: AIS-038") {
     return (
       <Button
         size="sm"

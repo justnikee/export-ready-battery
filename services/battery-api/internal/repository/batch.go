@@ -20,6 +20,7 @@ import (
 var ErrReleasedRevisionRequired = errors.New("select a released model revision from this workspace")
 
 type CreateBatchRequest struct {
+	WizardDraft      *BatchWizardDraftRef
 	ModelRevisionID  *uuid.UUID
 	TenantID         uuid.UUID
 	BatchName        string
@@ -49,6 +50,34 @@ type CreateBatchRequest struct {
 
 // CreateBatch creates a new batch with dual-mode support
 func (r *Repository) CreateBatch(ctx context.Context, req CreateBatchRequest) (*models.Batch, error) {
+	if req.WizardDraft == nil {
+		return insertBatch(ctx, r.db.Pool, req)
+	}
+	tx, err := r.db.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE public.batch_wizard_drafts SET form_data=NULL
+		WHERE tenant_id=$1 AND id=$2 AND version=$3 AND form_data IS NOT NULL`,
+		req.TenantID, req.WizardDraft.ID, req.WizardDraft.Version)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() != 1 {
+		return nil, ErrBatchWizardDraftChanged
+	}
+	batch, err := insertBatch(ctx, tx, req)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return batch, nil
+}
+
+func insertBatch(ctx context.Context, db execer, req CreateBatchRequest) (*models.Batch, error) {
 	// Default to GLOBAL if not specified
 	marketRegion := req.MarketRegion
 	if marketRegion == "" {
@@ -62,6 +91,7 @@ func (r *Repository) CreateBatch(ctx context.Context, req CreateBatchRequest) (*
 	}
 
 	// Ensure GTIN is synchronized between top-level field and specs JSONB
+	req.Specs.CertificationDeclarations = nil
 	specs := req.Specs
 	specs.GTIN = req.GTIN
 
@@ -108,7 +138,7 @@ func (r *Repository) CreateBatch(ctx context.Context, req CreateBatchRequest) (*
 		 gtin, model_revision_id)
 		VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16, $17, $18, $19, $20, $21, $22)`
 
-	_, err = r.db.Pool.Exec(ctx, query,
+	_, err = db.Exec(ctx, query,
 		batch.ID,
 		batch.TenantID,
 		batch.BatchName,
@@ -632,6 +662,21 @@ func (r *Repository) PatchBatchDraft(ctx context.Context, id uuid.UUID, tenantID
 		return fmt.Errorf("batch not found or not a DRAFT")
 	}
 	return nil
+}
+
+// DeclareBatchCertification records an operator assertion on a private draft.
+func (r *Repository) DeclareBatchCertification(ctx context.Context, tenantID, id, actor uuid.UUID, certification string) error {
+	tag, err := r.db.Pool.Exec(ctx, `UPDATE public.batches SET specs =
+		COALESCE(specs, '{}'::jsonb) || jsonb_build_object(
+			'certification_declarations', COALESCE(specs->'certification_declarations', '{}'::jsonb)
+				|| jsonb_build_object($3::text, jsonb_build_object('by', $4::uuid, 'at', statement_timestamp())),
+			'certifications', CASE WHEN COALESCE(specs->'certifications','[]'::jsonb) ? $3::text
+				THEN specs->'certifications' ELSE COALESCE(specs->'certifications','[]'::jsonb) || jsonb_build_array($3::text) END
+		) WHERE tenant_id=$1 AND id=$2 AND status='DRAFT' AND deleted_at IS NULL`, tenantID, id, certification, actor)
+	if err == nil && tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
+	return err
 }
 
 // SetBatchStatus updates batch status (for activation)

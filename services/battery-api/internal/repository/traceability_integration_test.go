@@ -19,7 +19,10 @@ func TestTraceabilityPostgres(t *testing.T) {
 		require.NoError(t, err)
 	}
 	exec(`ALTER TABLE passports DROP CONSTRAINT passports_serial_number_key;
-		CREATE UNIQUE INDEX passports_batch_serial_key ON passports(batch_id, serial_number)`)
+		CREATE UNIQUE INDEX passports_batch_serial_key ON passports(batch_id, serial_number);
+        ALTER TABLE passports ADD COLUMN product_type text DEFAULT 'BATTERY';
+        ALTER TABLE passports ALTER COLUMN manufacture_date SET DEFAULT now(),
+          ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN status SET DEFAULT 'CREATED'`)
 	sql, err := os.ReadFile("../db/migrations/000113_component_lot_imports.up.sql")
 	require.NoError(t, err)
 	exec(string(sql))
@@ -44,6 +47,19 @@ func TestTraceabilityPostgres(t *testing.T) {
 		($1,$2,$4,$8,'pack',$11,2),($1,$2,$5,NULL,'batch_unknown',$11,3),($1,$2,$5,$9,'pack',$11,4),
 		($1,$2,$6,NULL,'batch_all',$11,5),($1,$3,$4,NULL,'batch_all',$11,6),
 		($1,$3,$5,$10,'pack',$11,7),($1,$2,$7,NULL,'batch_all',$11,8)`, tenant, lot, otherLot, a, b, empty, hidden, x, y, deleted, importID)
+
+	t.Run("warehouse scan requires a unique match in the workspace", func(t *testing.T) {
+		_, err := r.GetPassportBySerialForTenant(ctx, tenant, "pack-001")
+		require.ErrorIs(t, err, ErrAmbiguousPassportSerial)
+		pack, err := r.GetPassportBySerialForTenant(ctx, foreignTenant, "pack-001")
+		require.NoError(t, err)
+		require.Equal(t, foreignPack, pack.UUID)
+		pack, err = r.GetPassportBySerialForTenant(ctx, tenant, "PACK-002")
+		require.NoError(t, err)
+		require.Equal(t, otherY, pack.UUID)
+		_, err = r.GetPassportBySerialForTenant(ctx, tenant, "DELETED")
+		require.Error(t, err)
+	})
 
 	packs, err := r.FindTracePacks(ctx, tenant, "PACK-001", 50, 0)
 	require.NoError(t, err)

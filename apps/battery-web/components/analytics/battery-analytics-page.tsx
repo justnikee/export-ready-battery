@@ -444,7 +444,7 @@ export default function AnalyticsPage() {
                       <div className="p-1.5 rounded bg-amber-500/10 text-amber-500">
                         <AlertTriangle className="h-4 w-4" />
                       </div>
-                      <span>Certificate Expiry Outlook</span>
+                      <span>Certificate Review Outlook</span>
                     </div>
                     <span className="text-xs font-normal text-muted-foreground">30/60/90 Days</span>
                   </CardTitle>
@@ -464,10 +464,10 @@ export default function AnalyticsPage() {
                       <div className="p-1.5 rounded bg-red-500/10 text-red-500">
                         <Clock className="h-4 w-4" />
                       </div>
-                      <span>Certificate Expiry Command Center</span>
+                      <span>Certificate Review Reminders</span>
                     </div>
                     <span className="text-xs text-muted-foreground">
-                      {complianceData.expiring_certificates.length} item(s) require action
+                      {complianceData.expiring_certificates.length} item(s) due for review
                     </span>
                   </CardTitle>
                 </CardHeader>
@@ -478,7 +478,7 @@ export default function AnalyticsPage() {
                         <tr className="border-b border-border/60 text-muted-foreground font-semibold">
                           <th className="py-2.5 px-3">Batch Name</th>
                           <th className="py-2.5 px-3">Certificate Type</th>
-                          <th className="py-2.5 px-3">Expiry Date</th>
+                          <th className="py-2.5 px-3">Suggested Review Date</th>
                           <th className="py-2.5 px-3 text-right">Risk Level</th>
                         </tr>
                       </thead>
@@ -503,7 +503,7 @@ export default function AnalyticsPage() {
                                       ? "bg-amber-500/10 text-amber-500 border border-amber-500/20 animate-pulse" 
                                       : "bg-blue-500/10 text-blue-500 border border-blue-500/20"
                                 }`}>
-                                  {isExpired ? "Expired" : `${cert.days_left} days left`}
+                                  {isExpired ? "Review due" : `Review in ${cert.days_left} days`}
                                 </span>
                               </td>
                             </tr>

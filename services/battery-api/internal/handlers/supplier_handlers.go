@@ -6,11 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	supplierpkg "github.com/anvayalabs/battery-api/internal/compliance/supplier"
@@ -334,7 +334,7 @@ func (h *Handler) ListSuppliers(w http.ResponseWriter, r *http.Request) {
 // Tenant-only: approve, block, or re-invite a supplier.
 func (h *Handler) UpdateSupplierStatus(w http.ResponseWriter, r *http.Request) {
 	tenantIDStr := middleware.GetTenantID(r.Context())
-	_, err := uuid.Parse(tenantIDStr)
+	tenantID, err := uuid.Parse(tenantIDStr)
 	if err != nil {
 		respondError(w, http.StatusUnauthorized, "invalid tenant")
 		return
@@ -358,7 +358,11 @@ func (h *Handler) UpdateSupplierStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.repo.UpdateSupplierStatus(r.Context(), id, req.Status); err != nil {
+	if err := h.repo.UpdateSupplierStatus(r.Context(), tenantID, id, req.Status); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			respondError(w, http.StatusNotFound, "supplier not found")
+			return
+		}
 		slog.Error("failed to update supplier status", "error", err)
 		respondError(w, http.StatusInternalServerError, "failed to update status")
 		return
@@ -585,10 +589,15 @@ func (h *Handler) ListTenantSupplierDocuments(w http.ResponseWriter, r *http.Req
 // ReviewSupplierDocument handles PUT /api/v1/supplier-documents/{id}/status
 // Tenant-only: approve or reject a supplier document.
 func (h *Handler) ReviewSupplierDocument(w http.ResponseWriter, r *http.Request) {
-	tenantIDStr := middleware.GetTenantID(r.Context())
-	_, err := uuid.Parse(tenantIDStr)
-	if err != nil {
+	ctx := r.Context()
+	tenantID, err := uuid.Parse(middleware.GetTenantID(ctx))
+	if err != nil || tenantID == uuid.Nil {
 		respondError(w, http.StatusUnauthorized, "invalid tenant")
+		return
+	}
+	reviewerID, err := uuid.Parse(middleware.GetUserID(ctx))
+	if err != nil || reviewerID == uuid.Nil {
+		respondError(w, http.StatusUnauthorized, "invalid reviewer")
 		return
 	}
 
@@ -611,37 +620,30 @@ func (h *Handler) ReviewSupplierDocument(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Get document before updating to find supplier
-	doc, err := h.repo.GetSupplierDocumentByID(r.Context(), id)
-	if err != nil {
-		slog.Error("failed to get document for review", "error", err)
+	docType, supplierEmail, err := h.repo.ReviewSupplierDocument(ctx, tenantID, id, reviewerID, req.Status, req.ReviewerNotes)
+	if errors.Is(err, pgx.ErrNoRows) {
 		respondError(w, http.StatusNotFound, "document not found")
 		return
 	}
-
-	reviewerID, _ := uuid.Parse(middleware.GetTenantID(r.Context()))
-	if err := h.repo.UpdateSupplierDocumentStatus(r.Context(), id, req.Status, req.ReviewerNotes, reviewerID); err != nil {
+	if err != nil {
 		slog.Error("failed to review document", "error", err)
 		respondError(w, http.StatusInternalServerError, "failed to update document")
 		return
 	}
+	slog.InfoContext(ctx, "supplier document reviewed", "tenant_id", tenantID, "document_id", id, "reviewer_id", reviewerID, "status", req.Status)
 
 	// Notify supplier via email
-	if h.emailService != nil && doc != nil {
-		supplierUUID, _ := uuid.Parse(doc.SupplierID)
-		supplier, err := h.repo.GetSupplierByID(r.Context(), supplierUUID)
-		if err == nil && supplier != nil && supplier.Email != "" {
-			dashboardURL := fmt.Sprintf("%s/supplier/dashboard", h.emailService.BaseURL())
-			if dashboardURL == "" || dashboardURL == "/supplier/dashboard" {
-				dashboardURL = fmt.Sprintf("%s/supplier/dashboard", os.Getenv("FRONTEND_URL"))
-			}
-			_ = h.emailService.SendSupplierDocumentReviewEmail(supplier.Email, services.DocumentReviewData{
-				DocType:       doc.DocType,
-				Status:        req.Status,
-				ReviewerNotes: req.ReviewerNotes,
-				DashboardURL:  dashboardURL,
-			})
+	if h.emailService != nil && supplierEmail != "" {
+		baseURL := h.emailService.BaseURL()
+		if baseURL == "" {
+			baseURL = os.Getenv("FRONTEND_URL")
 		}
+		_ = h.emailService.SendSupplierDocumentReviewEmail(supplierEmail, services.DocumentReviewData{
+			DocType:       docType,
+			Status:        req.Status,
+			ReviewerNotes: req.ReviewerNotes,
+			DashboardURL:  strings.TrimRight(baseURL, "/") + "/supplier/dashboard?tenant_id=" + tenantID.String(),
+		})
 	}
 
 	respondJSON(w, http.StatusOK, map[string]string{

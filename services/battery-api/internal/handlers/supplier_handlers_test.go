@@ -16,6 +16,7 @@ import (
 	"github.com/anvayalabs/battery-api/internal/services"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // ============================================================================
@@ -100,12 +101,12 @@ func (f *fakeSupplierRepo) ListSuppliersByTenant(ctx context.Context, tenantID u
 	return out, nil
 }
 
-func (f *fakeSupplierRepo) UpdateSupplierStatus(ctx context.Context, id uuid.UUID, status string) error {
-	if s, ok := f.suppliers[id]; ok {
+func (f *fakeSupplierRepo) UpdateSupplierStatus(ctx context.Context, tenantID, id uuid.UUID, status string) error {
+	if s, ok := f.suppliers[id]; ok && s.TenantID == tenantID.String() {
 		s.Status = status
 		return nil
 	}
-	return errors.New("not found")
+	return pgx.ErrNoRows
 }
 
 func (f *fakeSupplierRepo) UpdateSupplierAcceptance(ctx context.Context, id uuid.UUID, passwordHash string) error {
@@ -149,44 +150,110 @@ func (f *fakeSupplierRepo) ListTenantSupplierDocuments(ctx context.Context, tena
 	return out, nil
 }
 
-func (f *fakeSupplierRepo) UpdateSupplierDocumentStatus(ctx context.Context, id uuid.UUID, status, reviewerNotes string, reviewedBy uuid.UUID) error {
-	if d, ok := f.docs[id]; ok {
-		d.Status = status
-		d.ReviewerNotes = reviewerNotes
-		return nil
+func (f *fakeSupplierRepo) ReviewSupplierDocument(ctx context.Context, tenantID, id, reviewerID uuid.UUID, status, notes string) (string, string, error) {
+	d := f.docs[id]
+	if d == nil || d.TenantID != tenantID.String() {
+		return "", "", pgx.ErrNoRows
 	}
-	return errors.New("not found")
+	supplierID, _ := uuid.Parse(d.SupplierID)
+	supplier := f.suppliers[supplierID]
+	if supplier == nil || supplier.TenantID != d.TenantID {
+		return "", "", pgx.ErrNoRows
+	}
+	reviewer := reviewerID.String()
+	d.Status, d.ReviewerNotes, d.ReviewedBy = status, notes, &reviewer
+	return d.DocType, supplier.Email, nil
 }
-func (f *fakeSupplierRepo) CreateRegistryVerification(ctx context.Context, v *models.RegistryVerification) error { return nil }
-func (f *fakeSupplierRepo) GetRegistryVerificationsByBatch(ctx context.Context, batchID uuid.UUID) ([]models.RegistryVerification, error) { return nil, nil }
-func (f *fakeSupplierRepo) GetRegistryVerificationByBatchAndType(ctx context.Context, batchID uuid.UUID, registryType string, certificateNo string) (*models.RegistryVerification, error) { return nil, nil }
-func (f *fakeSupplierRepo) DeleteExpiredRegistryVerifications(ctx context.Context) (int64, error) { return 0, nil }
-func (f *fakeSupplierRepo) CreateRegistryJob(ctx context.Context, j *models.RegistryJob) error { return nil }
-func (f *fakeSupplierRepo) GetPendingRegistryJobs(ctx context.Context, limit int) ([]models.RegistryJob, error) { return nil, nil }
-func (f *fakeSupplierRepo) GetRegistryJobByID(ctx context.Context, id uuid.UUID) (*models.RegistryJob, error) { return nil, nil }
-func (f *fakeSupplierRepo) GetRegistryJobsByBatch(ctx context.Context, batchID uuid.UUID) ([]models.RegistryJob, error) { return nil, nil }
-func (f *fakeSupplierRepo) UpdateRegistryJobStatus(ctx context.Context, id uuid.UUID, status string, attemptCount int, nextAttemptAt *time.Time, resultStatus, resultTrustTier, resultID, errorMessage string) error { return nil }
-func (f *fakeSupplierRepo) CreateRegistryAuditLog(ctx context.Context, a *models.RegistryAuditLog) error { return nil }
-func (f *fakeSupplierRepo) GetRegistryAuditLogsByCertificate(ctx context.Context, registryType, certificateNo string) ([]models.RegistryAuditLog, error) { return nil, nil }
-func (f *fakeSupplierRepo) GetRegistryAuditLogsByJob(ctx context.Context, jobID uuid.UUID) ([]models.RegistryAuditLog, error) { return nil, nil }
-func (f *fakeSupplierRepo) GetComplianceDeadlines(ctx context.Context, productType, marketRegion string) ([]*models.ComplianceDeadline, error) { return nil, nil }
-func (f *fakeSupplierRepo) CreateSupplierRiskProfile(ctx context.Context, p *models.SupplierRiskProfile) error { return nil }
-func (f *fakeSupplierRepo) GetSupplierRiskProfileBySupplier(ctx context.Context, supplierID uuid.UUID) (*models.SupplierRiskProfile, error) { return nil, nil }
-func (f *fakeSupplierRepo) UpdateSupplierRiskProfile(ctx context.Context, p *models.SupplierRiskProfile) error { return nil }
-func (f *fakeSupplierRepo) ListSupplierRiskProfilesByTenant(ctx context.Context, tenantID uuid.UUID) ([]models.SupplierRiskProfile, error) { return nil, nil }
-func (f *fakeSupplierRepo) CreateDueDiligenceAssessment(ctx context.Context, a *models.DueDiligenceAssessment) error { return nil }
-func (f *fakeSupplierRepo) GetDueDiligenceAssessmentsBySupplier(ctx context.Context, supplierID uuid.UUID) ([]models.DueDiligenceAssessment, error) { return nil, nil }
-func (f *fakeSupplierRepo) GetDueDiligenceAssessmentByID(ctx context.Context, id uuid.UUID) (*models.DueDiligenceAssessment, error) { return nil, nil }
-func (f *fakeSupplierRepo) UpdateDueDiligenceAssessment(ctx context.Context, a *models.DueDiligenceAssessment) error { return nil }
-func (f *fakeSupplierRepo) CreateSupplierCMRTReport(ctx context.Context, rep *models.SupplierCMRTReport) error { return nil }
-func (f *fakeSupplierRepo) GetSupplierCMRTReports(ctx context.Context, supplierID uuid.UUID) ([]models.SupplierCMRTReport, error) { return nil, nil }
-func (f *fakeSupplierRepo) GetLatestSupplierCMRTReport(ctx context.Context, supplierID uuid.UUID) (*models.SupplierCMRTReport, error) { return nil, nil }
-func (f *fakeSupplierRepo) CreateCorrectiveAction(ctx context.Context, ca *models.CorrectiveAction) error { return nil }
-func (f *fakeSupplierRepo) GetCorrectiveActionByID(ctx context.Context, id uuid.UUID) (*models.CorrectiveAction, error) { return nil, nil }
-func (f *fakeSupplierRepo) ListCorrectiveActionsByTenant(ctx context.Context, tenantID uuid.UUID, status string) ([]models.CorrectiveAction, error) { return nil, nil }
-func (f *fakeSupplierRepo) ListCorrectiveActionsBySupplier(ctx context.Context, supplierID uuid.UUID) ([]models.CorrectiveAction, error) { return nil, nil }
-func (f *fakeSupplierRepo) UpdateCorrectiveActionStatus(ctx context.Context, id uuid.UUID, status string, remediatedAt interface{}, verifiedBy interface{}) error { return nil }
-func (f *fakeSupplierRepo) GetSupplierRiskProfilesBySuppliers(ctx context.Context, tenantID uuid.UUID, supplierIDs []uuid.UUID) ([]models.SupplierRiskProfile, error) { return nil, nil }
+func (f *fakeSupplierRepo) CreateRegistryVerification(ctx context.Context, v *models.RegistryVerification) error {
+	return nil
+}
+func (f *fakeSupplierRepo) GetRegistryVerificationsByBatch(ctx context.Context, batchID uuid.UUID) ([]models.RegistryVerification, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) GetRegistryVerificationByBatchAndType(ctx context.Context, batchID uuid.UUID, registryType string, certificateNo string) (*models.RegistryVerification, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) DeleteExpiredRegistryVerifications(ctx context.Context) (int64, error) {
+	return 0, nil
+}
+func (f *fakeSupplierRepo) CreateRegistryJob(ctx context.Context, j *models.RegistryJob) error {
+	return nil
+}
+func (f *fakeSupplierRepo) GetPendingRegistryJobs(ctx context.Context, limit int) ([]models.RegistryJob, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) GetRegistryJobByID(ctx context.Context, id uuid.UUID) (*models.RegistryJob, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) GetRegistryJobsByBatch(ctx context.Context, batchID uuid.UUID) ([]models.RegistryJob, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) UpdateRegistryJobStatus(ctx context.Context, id uuid.UUID, status string, attemptCount int, nextAttemptAt *time.Time, resultStatus, resultTrustTier, resultID, errorMessage string) error {
+	return nil
+}
+func (f *fakeSupplierRepo) CreateRegistryAuditLog(ctx context.Context, a *models.RegistryAuditLog) error {
+	return nil
+}
+func (f *fakeSupplierRepo) GetRegistryAuditLogsByCertificate(ctx context.Context, registryType, certificateNo string) ([]models.RegistryAuditLog, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) GetRegistryAuditLogsByJob(ctx context.Context, jobID uuid.UUID) ([]models.RegistryAuditLog, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) GetComplianceDeadlines(ctx context.Context, productType, marketRegion string) ([]*models.ComplianceDeadline, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) CreateSupplierRiskProfile(ctx context.Context, p *models.SupplierRiskProfile) error {
+	return nil
+}
+func (f *fakeSupplierRepo) GetSupplierRiskProfileBySupplier(ctx context.Context, supplierID uuid.UUID) (*models.SupplierRiskProfile, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) UpdateSupplierRiskProfile(ctx context.Context, p *models.SupplierRiskProfile) error {
+	return nil
+}
+func (f *fakeSupplierRepo) ListSupplierRiskProfilesByTenant(ctx context.Context, tenantID uuid.UUID) ([]models.SupplierRiskProfile, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) CreateDueDiligenceAssessment(ctx context.Context, a *models.DueDiligenceAssessment) error {
+	return nil
+}
+func (f *fakeSupplierRepo) GetDueDiligenceAssessmentsBySupplier(ctx context.Context, supplierID uuid.UUID) ([]models.DueDiligenceAssessment, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) GetDueDiligenceAssessmentByID(ctx context.Context, id uuid.UUID) (*models.DueDiligenceAssessment, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) UpdateDueDiligenceAssessment(ctx context.Context, a *models.DueDiligenceAssessment) error {
+	return nil
+}
+func (f *fakeSupplierRepo) CreateSupplierCMRTReport(ctx context.Context, rep *models.SupplierCMRTReport) error {
+	return nil
+}
+func (f *fakeSupplierRepo) GetSupplierCMRTReports(ctx context.Context, supplierID uuid.UUID) ([]models.SupplierCMRTReport, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) GetLatestSupplierCMRTReport(ctx context.Context, supplierID uuid.UUID) (*models.SupplierCMRTReport, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) CreateCorrectiveAction(ctx context.Context, ca *models.CorrectiveAction) error {
+	return nil
+}
+func (f *fakeSupplierRepo) GetCorrectiveActionByID(ctx context.Context, id uuid.UUID) (*models.CorrectiveAction, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) ListCorrectiveActionsByTenant(ctx context.Context, tenantID uuid.UUID, status string) ([]models.CorrectiveAction, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) ListCorrectiveActionsBySupplier(ctx context.Context, supplierID uuid.UUID) ([]models.CorrectiveAction, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) UpdateCorrectiveActionStatus(ctx context.Context, id uuid.UUID, status string, remediatedAt interface{}, verifiedBy interface{}) error {
+	return nil
+}
+func (f *fakeSupplierRepo) GetSupplierRiskProfilesBySuppliers(ctx context.Context, tenantID uuid.UUID, supplierIDs []uuid.UUID) ([]models.SupplierRiskProfile, error) {
+	return nil, nil
+}
 
 // ============================================================================
 // TEST HELPERS
@@ -476,6 +543,8 @@ func TestReviewSupplierDocument_Success(t *testing.T) {
 	req.SetPathValue("id", docID.String())
 	req.Header.Set("Content-Type", "application/json")
 	req = setAuthContext(req, tenantID, "owner@example.com", models.ProductTypeBattery)
+	reviewer := uuid.New()
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, reviewer.String()))
 
 	rr := httptest.NewRecorder()
 	handler.ReviewSupplierDocument(rr, req)
@@ -491,28 +560,68 @@ func TestReviewSupplierDocument_Success(t *testing.T) {
 	if resp["status"] != "approved" {
 		t.Errorf("unexpected status: %v", resp["status"])
 	}
+	if got := repo.docs[docID].ReviewedBy; got == nil || *got != reviewer.String() {
+		t.Fatal("review was not attributed to the authenticated user")
+	}
 }
 
 // Regulatory stubs
-func (f *fakeSupplierRepo) CreateRegulatorySource(ctx context.Context, s *models.RegulatorySource) error { return nil }
-func (f *fakeSupplierRepo) ListRegulatorySources(ctx context.Context, activeOnly bool) ([]*models.RegulatorySource, error) { return nil, nil }
-func (f *fakeSupplierRepo) GetRegulatorySourceByID(ctx context.Context, id uuid.UUID) (*models.RegulatorySource, error) { return nil, nil }
-func (f *fakeSupplierRepo) UpdateRegulatorySource(ctx context.Context, s *models.RegulatorySource) error { return nil }
-func (f *fakeSupplierRepo) UpdateRegulatorySourceFetchMeta(ctx context.Context, id uuid.UUID, fetchedAt time.Time, etag string) error { return nil }
-func (f *fakeSupplierRepo) DeleteRegulatorySource(ctx context.Context, id uuid.UUID) error { return nil }
-func (f *fakeSupplierRepo) UpsertRegulatoryItem(ctx context.Context, item *models.RegulatoryItem) error { return nil }
-func (f *fakeSupplierRepo) GetRegulatoryItemBySourceAndExternalID(ctx context.Context, sourceID uuid.UUID, externalID string) (*models.RegulatoryItem, error) { return nil, nil }
-func (f *fakeSupplierRepo) ListRegulatoryItems(ctx context.Context, f2 repository.ListRegulatoryItemsFilter) ([]*models.RegulatoryItem, int, error) { return nil, 0, nil }
-func (f *fakeSupplierRepo) GetRegulatoryItemByID(ctx context.Context, id uuid.UUID) (*models.RegulatoryItem, error) { return nil, nil }
-func (f *fakeSupplierRepo) CreateTenantRegulatoryAlert(ctx context.Context, alert *models.TenantRegulatoryAlert) error { return nil }
-func (f *fakeSupplierRepo) GetTenantRegulatoryAlerts(ctx context.Context, tenantID uuid.UUID, unreadOnly bool, limit, offset int) ([]*models.TenantRegulatoryAlert, int, error) { return nil, 0, nil }
-func (f *fakeSupplierRepo) GetTenantRegulatoryAlertUnreadCount(ctx context.Context, tenantID uuid.UUID) (int, error) { return 0, nil }
-func (f *fakeSupplierRepo) MarkTenantRegulatoryAlertRead(ctx context.Context, alertID, tenantID uuid.UUID) error { return nil }
-func (f *fakeSupplierRepo) MarkTenantRegulatoryAlertDismissed(ctx context.Context, alertID, tenantID uuid.UUID) error { return nil }
-func (f *fakeSupplierRepo) ListTenantsForRegulatoryItem(ctx context.Context, item *models.RegulatoryItem) ([]uuid.UUID, error) { return nil, nil }
-func (f *fakeSupplierRepo) CreateTeamAuditLog(ctx context.Context, log *models.TeamAuditLog) error { return nil }
+func (f *fakeSupplierRepo) CreateRegulatorySource(ctx context.Context, s *models.RegulatorySource) error {
+	return nil
+}
+func (f *fakeSupplierRepo) ListRegulatorySources(ctx context.Context, activeOnly bool) ([]*models.RegulatorySource, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) GetRegulatorySourceByID(ctx context.Context, id uuid.UUID) (*models.RegulatorySource, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) UpdateRegulatorySource(ctx context.Context, s *models.RegulatorySource) error {
+	return nil
+}
+func (f *fakeSupplierRepo) UpdateRegulatorySourceFetchMeta(ctx context.Context, id uuid.UUID, fetchedAt time.Time, etag string) error {
+	return nil
+}
+func (f *fakeSupplierRepo) DeleteRegulatorySource(ctx context.Context, id uuid.UUID) error {
+	return nil
+}
+func (f *fakeSupplierRepo) UpsertRegulatoryItem(ctx context.Context, item *models.RegulatoryItem) error {
+	return nil
+}
+func (f *fakeSupplierRepo) GetRegulatoryItemBySourceAndExternalID(ctx context.Context, sourceID uuid.UUID, externalID string) (*models.RegulatoryItem, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) ListRegulatoryItems(ctx context.Context, f2 repository.ListRegulatoryItemsFilter) ([]*models.RegulatoryItem, int, error) {
+	return nil, 0, nil
+}
+func (f *fakeSupplierRepo) GetRegulatoryItemByID(ctx context.Context, id uuid.UUID) (*models.RegulatoryItem, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) CreateTenantRegulatoryAlert(ctx context.Context, alert *models.TenantRegulatoryAlert) error {
+	return nil
+}
+func (f *fakeSupplierRepo) GetTenantRegulatoryAlerts(ctx context.Context, tenantID uuid.UUID, unreadOnly bool, limit, offset int) ([]*models.TenantRegulatoryAlert, int, error) {
+	return nil, 0, nil
+}
+func (f *fakeSupplierRepo) GetTenantRegulatoryAlertUnreadCount(ctx context.Context, tenantID uuid.UUID) (int, error) {
+	return 0, nil
+}
+func (f *fakeSupplierRepo) MarkTenantRegulatoryAlertRead(ctx context.Context, alertID, tenantID uuid.UUID) error {
+	return nil
+}
+func (f *fakeSupplierRepo) MarkTenantRegulatoryAlertDismissed(ctx context.Context, alertID, tenantID uuid.UUID) error {
+	return nil
+}
+func (f *fakeSupplierRepo) ListTenantsForRegulatoryItem(ctx context.Context, item *models.RegulatoryItem) ([]uuid.UUID, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) CreateTeamAuditLog(ctx context.Context, log *models.TeamAuditLog) error {
+	return nil
+}
 
 // AI parse cache stubs
-func (f *fakeSupplierRepo) GetAIParseCache(ctx context.Context, textHash string, promptVersion int, task string) (*models.AIParseCacheEntry, error) { return nil, nil }
-func (f *fakeSupplierRepo) SetAIParseCache(ctx context.Context, entry *models.AIParseCacheEntry) error { return nil }
-
+func (f *fakeSupplierRepo) GetAIParseCache(ctx context.Context, textHash string, promptVersion int, task string) (*models.AIParseCacheEntry, error) {
+	return nil, nil
+}
+func (f *fakeSupplierRepo) SetAIParseCache(ctx context.Context, entry *models.AIParseCacheEntry) error {
+	return nil
+}

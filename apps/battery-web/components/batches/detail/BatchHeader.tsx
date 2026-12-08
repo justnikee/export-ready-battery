@@ -1,6 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { modelRevisionPath } from "@/lib/routes";
 import { Button } from "@/components/ui/button";
 import {
   ArrowLeft,
@@ -81,7 +83,19 @@ export function BatchHeader({
           <div className="flex items-center gap-2 flex-wrap">
             <MarketBadge region={region} />
             <ProductChip batch={batch} />
-            {batch.model_revision_id && <span className="text-xs text-muted-foreground">Model revision · {batch.model_revision_id}</span>}
+            {batch.model_revision ? (
+              <Link
+                href={modelRevisionPath(batch.model_revision.model_id, batch.model_revision.revision_id)}
+                className="text-sm font-medium underline underline-offset-2"
+              >
+                {batch.model_revision.model_name} · Revision {batch.model_revision.revision_number}
+              </Link>
+            ) : (
+              <span className="text-sm text-muted-foreground">
+                {batch.model_name || "Model name unavailable"}
+                {batch.model_revision_id ? " · Revision unavailable" : ""}
+              </span>
+            )}
             <span className="text-sm text-muted-foreground">
               Created {new Date(batch.created_at).toLocaleDateString()}
             </span>

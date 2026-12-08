@@ -430,7 +430,7 @@ export const defaultBatchFormValues: BatchFormData = {
   carbonFootprint: "",
   carbonFootprintResult: null,
   carbonResultSpecKey: "",
-  certifications: ["AIS-156", "AIS-038"],
+  certifications: [],
   recycledContent: "",
   hazardousSubstances: { lead: false, mercury: false, cadmium: false },
   hazardousDeclaration: "",

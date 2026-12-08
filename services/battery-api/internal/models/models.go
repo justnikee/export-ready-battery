@@ -174,15 +174,16 @@ type CreateTemplateRequest struct {
 
 // Batch represents a production batch uploaded by a tenant
 type Batch struct {
-	ModelRevisionID *uuid.UUID `json:"model_revision_id,omitempty"`
-	ID              uuid.UUID  `json:"id"`
-	TenantID        uuid.UUID  `json:"tenant_id"`
-	BatchName       string     `json:"batch_name"`
-	ModelName       string     `json:"model_name"`
-	Specs           BatchSpec  `json:"specs"`
-	CreatedAt       time.Time  `json:"created_at"`
-	DeletedAt       *time.Time `json:"deleted_at,omitempty"` // Soft-delete timestamp; nil = active
-	Status          string     `json:"status"`               // DRAFT, ACTIVE, ARCHIVED
+	ModelRevision   *BatteryModelRevisionLink `json:"model_revision,omitempty"`
+	ModelRevisionID *uuid.UUID                `json:"model_revision_id,omitempty"`
+	ID              uuid.UUID                 `json:"id"`
+	TenantID        uuid.UUID                 `json:"tenant_id"`
+	BatchName       string                    `json:"batch_name"`
+	ModelName       string                    `json:"model_name"`
+	Specs           BatchSpec                 `json:"specs"`
+	CreatedAt       time.Time                 `json:"created_at"`
+	DeletedAt       *time.Time                `json:"deleted_at,omitempty"` // Soft-delete timestamp; nil = active
+	Status          string                    `json:"status"`               // DRAFT, ACTIVE, ARCHIVED
 
 	// v2: Product-agnostic fields
 	ProductType     ProductType     `json:"product_type"`              // BATTERY or ELECTRONICS (default: BATTERY)
@@ -221,20 +222,26 @@ type Batch struct {
 }
 
 // BatchSpec holds the common specifications stored as JSONB
+type CertificationDeclaration struct {
+	By uuid.UUID `json:"by"`
+	At time.Time `json:"at"`
+}
+
 type BatchSpec struct {
-	Chemistry           string `json:"chemistry"`
-	NominalVoltage      string `json:"voltage"`  // String for flexibility (e.g., "3.7V")
-	Capacity            string `json:"capacity"` // String for flexibility (e.g., "5000mAh")
-	Manufacturer        string `json:"manufacturer"`
-	ManufacturerEmail   string `json:"manufacturer_email,omitempty"`     // Compliance contact email
-	Weight              string `json:"weight"`                           // String for flexibility (e.g., "500g")
-	Recyclable          bool   `json:"recyclable"`                       // Is the battery recyclable?
-	CarbonFootprint     string `json:"carbon_footprint"`                 // e.g., "10 kg CO2e"
-	CountryOfOrigin     string `json:"country_of_origin"`                // pack manufacturing origin
-	CellCountryOfOrigin string `json:"cell_country_of_origin,omitempty"` // import cell origin (distinct from pack)
-	MaterialProfile     string `json:"material_profile,omitempty"`
-	LotSize             string `json:"lot_size,omitempty"`
-	ProductionStage     string `json:"production_stage,omitempty"`
+	CertificationDeclarations map[string]CertificationDeclaration `json:"certification_declarations,omitempty"`
+	Chemistry                 string                              `json:"chemistry"`
+	NominalVoltage            string                              `json:"voltage"`  // String for flexibility (e.g., "3.7V")
+	Capacity                  string                              `json:"capacity"` // String for flexibility (e.g., "5000mAh")
+	Manufacturer              string                              `json:"manufacturer"`
+	ManufacturerEmail         string                              `json:"manufacturer_email,omitempty"`     // Compliance contact email
+	Weight                    string                              `json:"weight"`                           // String for flexibility (e.g., "500g")
+	Recyclable                bool                                `json:"recyclable"`                       // Is the battery recyclable?
+	CarbonFootprint           string                              `json:"carbon_footprint"`                 // e.g., "10 kg CO2e"
+	CountryOfOrigin           string                              `json:"country_of_origin"`                // pack manufacturing origin
+	CellCountryOfOrigin       string                              `json:"cell_country_of_origin,omitempty"` // import cell origin (distinct from pack)
+	MaterialProfile           string                              `json:"material_profile,omitempty"`
+	LotSize                   string                              `json:"lot_size,omitempty"`
+	ProductionStage           string                              `json:"production_stage,omitempty"`
 
 	// Financials (India PLI) stored in JSONB to avoid schema change
 	SalePriceINR  float64 `json:"sale_price_inr,omitempty"`
@@ -1885,7 +1892,9 @@ type ExportJob struct {
 	LastDownloadedAt *time.Time `json:"last_downloaded_at,omitempty"`
 
 	// Additional info for display (populated by service)
-	BatchName string `json:"batch_name,omitempty"`
+	BatchName  string    `json:"batch_name,omitempty"`
+	LeaseID    uuid.UUID `json:"-"`
+	LeaseUntil time.Time `json:"-"`
 }
 
 // IsExpired checks if the download link has expired

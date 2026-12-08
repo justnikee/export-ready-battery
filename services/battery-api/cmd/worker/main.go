@@ -153,7 +153,11 @@ func (w *ExportWorker) Start(ctx context.Context) {
 // pollAndProcess fetches pending jobs and processes them
 func (w *ExportWorker) pollAndProcess(ctx context.Context) {
 	// Get pending jobs
-	jobs, err := w.exportJobService.GetPendingJobs(ctx, MaxConcurrentJobs)
+	available := cap(w.semaphore) - len(w.semaphore)
+	if available == 0 {
+		return
+	}
+	jobs, err := w.exportJobService.ClaimExportJobs(ctx, available)
 	if err != nil {
 		w.logger.Error("failed to get pending jobs", "error", err)
 		return

@@ -4,6 +4,9 @@ import { useState, useEffect } from "react";
 import { useParams, usePathname, useRouter } from "next/navigation";
 
 import { useAuth } from "@/context/auth-context";
+import { declareBatchCertification } from "@/lib/api/batches";
+import { getApiErrorMessage } from "@/lib/utils";
+import { toast } from "sonner";
 import { DownloadLabelsDialog } from "@/components/batches/DownloadLabelsDialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { BatchDetailSkeleton } from "@/components/batches/BatchDetailSkeleton";
@@ -396,13 +399,16 @@ export default function BatchDetailsPage() {
           description={`By confirming, you self-declare that this ${"batch"} has passed ${confirmCert?.cert} testing and you hold the relevant certificate. You remain legally responsible for compliance accuracy.`}
           confirmText={`Yes, I hold ${confirmCert?.cert}`}
           variant="default"
-          onConfirm={() => {
+          onConfirm={async () => {
             if (!confirmCert || !batch) return;
-            const currentCerts: string[] = batch.specs?.certifications || [];
-            handlePatchSpec(confirmCert.key, {
-              certifications: [...currentCerts, confirmCert.cert],
-            });
             setConfirmCert(null);
+            try {
+              await declareBatchCertification(batch.id, confirmCert.cert);
+              await fetchBatch();
+              toast.success("Certification declaration saved");
+            } catch (error) {
+              toast.error(await getApiErrorMessage(error, "Could not save certification declaration"));
+            }
           }}
         />
         <ConfirmDialog

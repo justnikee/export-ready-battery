@@ -123,13 +123,16 @@ func (r *Repository) ListSuppliersByTenant(ctx context.Context, tenantID uuid.UU
 	return scanSuppliers(rows)
 }
 
-func (r *Repository) UpdateSupplierStatus(ctx context.Context, id uuid.UUID, status string) error {
-	_, err := r.db.Pool.Exec(ctx,
-		`UPDATE suppliers SET status = $2, updated_at = $3 WHERE id = $1`,
-		id, status, time.Now(),
+func (r *Repository) UpdateSupplierStatus(ctx context.Context, tenantID, id uuid.UUID, status string) error {
+	tag, err := r.db.Pool.Exec(ctx,
+		`UPDATE suppliers SET status = $3, updated_at = $4 WHERE tenant_id = $1 AND id = $2`,
+		tenantID, id, status, time.Now(),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to update supplier status: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
 	}
 	return nil
 }
@@ -261,16 +264,16 @@ func (r *Repository) ListTenantSupplierDocuments(ctx context.Context, tenantID u
 	return scanSupplierDocuments(rows)
 }
 
-func (r *Repository) UpdateSupplierDocumentStatus(ctx context.Context, id uuid.UUID, status, reviewerNotes string, reviewedBy uuid.UUID) error {
-	now := time.Now()
-	_, err := r.db.Pool.Exec(ctx,
-		`UPDATE supplier_documents SET status = $2, reviewer_notes = $3, reviewed_by = $4, reviewed_at = $5, updated_at = $5 WHERE id = $1`,
-		id, status, reviewerNotes, reviewedBy, now,
-	)
+func (r *Repository) ReviewSupplierDocument(ctx context.Context, tenantID, id, reviewerID uuid.UUID, status, notes string) (docType, supplierEmail string, err error) {
+	err = r.db.Pool.QueryRow(ctx, `UPDATE supplier_documents AS d
+		SET status = $4, reviewer_notes = $5, reviewed_by = $3, reviewed_at = NOW(), updated_at = NOW()
+		FROM suppliers AS s
+		WHERE d.tenant_id = $1 AND d.id = $2 AND s.id = d.supplier_id AND s.tenant_id = d.tenant_id
+		RETURNING d.doc_type, s.email`, tenantID, id, reviewerID, status, notes).Scan(&docType, &supplierEmail)
 	if err != nil {
-		return fmt.Errorf("failed to update document status: %w", err)
+		return "", "", fmt.Errorf("failed to review supplier document: %w", err)
 	}
-	return nil
+	return docType, supplierEmail, nil
 }
 
 func scanSupplierDocuments(rows pgx.Rows) ([]models.SupplierDocument, error) {

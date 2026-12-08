@@ -28,6 +28,8 @@ type RepositoryInterface interface {
 	// battery_models.go
 	CreateBatteryModel(ctx context.Context, tenantID uuid.UUID, code, name string) (models.BatteryModel, error)
 	ListBatteryModels(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]models.BatteryModel, int, error)
+	GetBatteryModelRevision(ctx context.Context, tenantID, revisionID uuid.UUID) (models.BatteryModelRevision, models.BatteryModelRevisionLink, error)
+	ListBatteryModelRevisionBatches(ctx context.Context, tenantID, revisionID uuid.UUID, limit, offset int) ([]models.BatteryModelRevisionBatch, error)
 	GetBatteryModel(ctx context.Context, tenantID, modelID uuid.UUID, limit, offset int) (models.BatteryModel, []models.BatteryModelRevision, int, error)
 	CreateBatteryModelDraft(ctx context.Context, tenantID, modelID uuid.UUID) (models.BatteryModelRevision, error)
 	UpdateBatteryModelDraft(ctx context.Context, tenantID, modelID, revisionID uuid.UUID, version int, specs models.ModelRevisionSpecs) (models.BatteryModelRevision, error)
@@ -45,6 +47,9 @@ type RepositoryInterface interface {
 	// component_lots.go
 	ProcessComponentLotImport(ctx context.Context, tenantID, actorID uuid.UUID, input models.ComponentLotImportInput) (models.ComponentLotImportResult, error)
 	// batch.go
+	ListBatchWizardDrafts(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]BatchWizardDraft, error)
+	GetBatchWizardDraft(ctx context.Context, tenantID, id uuid.UUID) (BatchWizardDraft, error)
+	SaveBatchWizardDraft(ctx context.Context, tenantID uuid.UUID, draft BatchWizardDraft) (BatchWizardDraft, error)
 	CreateBatch(ctx context.Context, req CreateBatchRequest) (*models.Batch, error)
 	GetBatch(ctx context.Context, id uuid.UUID, tenantID uuid.UUID) (*models.Batch, error)
 	ActivateBatchAtomic(ctx context.Context, batchID, tenantID uuid.UUID, prepare PrepareIssuance) (int, error)
@@ -57,6 +62,7 @@ type RepositoryInterface interface {
 	DeleteBatch(ctx context.Context, id uuid.UUID) error
 	DeleteEmptyDraftBatch(ctx context.Context, batchID, tenantID uuid.UUID) (string, error)
 	UpdateBatchMetadata(ctx context.Context, id uuid.UUID, domesticValue *float64) error
+	DeclareBatchCertification(ctx context.Context, tenantID, id, actor uuid.UUID, certification string) error
 	PatchBatchDraft(ctx context.Context, id uuid.UUID, tenantID uuid.UUID, req models.PatchBatchRequest) error
 	SetBatchStatus(ctx context.Context, batchID uuid.UUID, status string) error
 	GetBatchMarketRegion(ctx context.Context, batchID uuid.UUID) (models.MarketRegion, error)
@@ -234,6 +240,7 @@ type RepositoryInterface interface {
 
 	// transaction.go
 	CreateTransaction(ctx context.Context, tx *models.Transaction) error
+	ApplyPaymentGrant(ctx context.Context, grant PaymentGrant) (PaymentGrantResult, error)
 	ListTransactions(ctx context.Context, tenantID uuid.UUID, limit int) ([]*models.Transaction, error)
 	TransactionExistsForPayment(ctx context.Context, paymentID string) (bool, error)
 	GetTransactionByPaymentID(ctx context.Context, tenantID uuid.UUID, paymentID string) (*models.Transaction, error)
@@ -384,7 +391,7 @@ type RepositoryInterface interface {
 	GetSupplierByEmail(ctx context.Context, tenantID uuid.UUID, email string) (*models.Supplier, error)
 	GetSupplierByInvitationToken(ctx context.Context, token string) (*models.Supplier, error)
 	ListSuppliersByTenant(ctx context.Context, tenantID uuid.UUID, status string) ([]models.Supplier, error)
-	UpdateSupplierStatus(ctx context.Context, id uuid.UUID, status string) error
+	UpdateSupplierStatus(ctx context.Context, tenantID, id uuid.UUID, status string) error
 	UpdateSupplierAcceptance(ctx context.Context, id uuid.UUID, passwordHash string) error
 	UpdateSupplierLastLogin(ctx context.Context, id uuid.UUID) error
 
@@ -394,7 +401,7 @@ type RepositoryInterface interface {
 	ListTenantSupplierDocuments(ctx context.Context, tenantID uuid.UUID, status string, supplierID *uuid.UUID) ([]models.SupplierDocument, error)
 	GetSupplierDocumentForDownload(ctx context.Context, tenantID, documentID uuid.UUID, supplierID *uuid.UUID) (*models.SupplierDocument, error)
 	GetActiveSupplierCompanyName(ctx context.Context, tenantID, supplierID uuid.UUID) (string, error)
-	UpdateSupplierDocumentStatus(ctx context.Context, id uuid.UUID, status, reviewerNotes string, reviewedBy uuid.UUID) error
+	ReviewSupplierDocument(ctx context.Context, tenantID, id, reviewerID uuid.UUID, status, notes string) (docType, supplierEmail string, err error)
 
 	// supplier_risk_profiles.go
 	CreateSupplierRiskProfile(ctx context.Context, p *models.SupplierRiskProfile) error

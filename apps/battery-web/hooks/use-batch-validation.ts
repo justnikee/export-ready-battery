@@ -14,7 +14,9 @@ export interface BatchValidationResult {
 export function useBatchValidation() {
   return useMutation({
     mutationFn: async (payload: unknown) => {
-      const response = await api.post("/batches/validate", payload)
+      const response = await api.post("/batches/validate", payload, {
+        validateStatus: (status) => (status >= 200 && status < 300) || status === 422,
+      })
       return response.data as BatchValidationResult
     },
   })

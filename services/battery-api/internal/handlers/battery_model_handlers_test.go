@@ -79,6 +79,20 @@ func TestBatteryModelRoutesWorkspaceGates(t *testing.T) {
 	repo.On("GetBatteryModel", mock.Anything, tenant, modelID, 50, 0).
 		Return(models.BatteryModel{}, nil, 0, pgx.ErrNoRows).Once()
 	expectCode(request(http.MethodGet, modelPath, token, ""), http.StatusNotFound)
+	expectCode(request(http.MethodGet, revisionPath, supplierToken, ""), http.StatusUnauthorized)
+	revision := models.BatteryModelRevision{ID: revisionID, ModelID: modelID, RevisionNumber: 2}
+	repo.On("GetBatteryModelRevision", mock.Anything, tenant, revisionID).
+		Return(revision, models.BatteryModelRevisionLink{}, nil).Twice()
+	expectCode(request(http.MethodGet, "/"+uuid.NewString()+"/revisions/"+revisionID.String(), token, ""), http.StatusNotFound)
+	repo.On("ListBatteryModelRevisionBatches", mock.Anything, tenant, revisionID, 2, 1).
+		Return([]models.BatteryModelRevisionBatch{{Name: "Linked batch"}, {Name: "Next page"}}, nil).Once()
+	usage := request(http.MethodGet, revisionPath+"?page=2&limit=1&tenant_id="+uuid.NewString(), token, "")
+	expectCode(usage, http.StatusOK)
+	require.Equal(t, "private, no-store", usage.Header().Get("Cache-Control"))
+	require.Contains(t, usage.Body.String(), "Linked batch")
+	require.NotContains(t, usage.Body.String(), "Next page")
+	require.Contains(t, usage.Body.String(), `"has_more":true`)
+
 	expectCode(request(http.MethodPut, revisionPath, token, `{"version":1,"specs":{"voltage":"-9 V","capacity":"30 Ah"}}`), http.StatusBadRequest)
 	expectCode(request(http.MethodPut, revisionPath, token, `{"version":1,"specs":{"intended_bom":[{"part_number":"C","name":"Cell","quantity":0}]}}`), http.StatusBadRequest)
 	repo.On("UpdateBatteryModelDraft", mock.Anything, tenant, modelID, revisionID, 1, models.ModelRevisionSpecs{

@@ -1,4 +1,5 @@
 import api from '../api';
+import type { BatchFormData } from '@/components/batches/batch-form-schema';
 
 export const duplicateBatch = async (id: string) => {
     const response = await api.post(`/batches/${id}/duplicate`);
@@ -53,4 +54,40 @@ export async function getBatchPublicationQuote(id: string, signal: AbortSignal):
 
 export async function publishBatch(id: string, quote: BatchPublicationQuote) {
   await api.post(`/batches/${id}/activate`, quote);
+}
+
+export async function declareBatchCertification(id: string, certification: string) {
+  await api.post(`/batches/${id}/certification-declarations`, { certification });
+}
+
+export interface WorkspaceBatchDraft {
+  id: string;
+  name?: string;
+  version: number;
+  step: number;
+  data?: Partial<BatchFormData>;
+  updated_at: string;
+}
+
+export async function listWorkspaceBatchDrafts(offset: number, signal: AbortSignal) {
+  const { data } = await api.get<{ drafts: WorkspaceBatchDraft[] | null; has_more: boolean }>("/batch-wizard-drafts", {
+    params: { offset },
+    signal,
+  });
+  return data;
+}
+
+export async function getWorkspaceBatchDraft(id: string, signal: AbortSignal) {
+  const { data } = await api.get<WorkspaceBatchDraft>(`/batch-wizard-drafts/${id}`, { signal });
+  return data;
+}
+
+export async function saveWorkspaceBatchDraft(id: string, draft: Pick<WorkspaceBatchDraft, "data" | "step" | "version">) {
+  const { data } = await api.put<WorkspaceBatchDraft>(`/batch-wizard-drafts/${id}`, draft);
+  return data;
+}
+
+export async function createProductionBatch(payload: Record<string, unknown>) {
+  const { data } = await api.post<{ batch: { id: string } }>("/batches", payload);
+  return data.batch;
 }
