@@ -2,11 +2,13 @@
 
 import { Check, Circle, ArrowRight } from "lucide-react";
 import { clsx } from "clsx";
+import type { PublicationAssessment } from "./types";
 
 interface BatchLifecycleTrackerProps {
   status: string;
-  /** Number of unmet activation requirements (0 = ready to activate). */
+  /** Number of requirements reported by the publication assessment. */
   activationBlockerCount: number;
+  publicationAssessment: PublicationAssessment;
   passportCount: number;
   /** When true, render without the outer border/padding (for composition). */
   embedded?: boolean;
@@ -19,24 +21,25 @@ type StageState = "done" | "current" | "upcoming";
  * question the detail page otherwise leaves implicit: what stage am I at, and
  * what is the next action. Sits above the detailed readiness/activation panels.
  *
- *   Created → Compliance ready → Activated → Passports issued
+ *   Created → Publication readiness → Activated → Passports issued
  */
 export function BatchLifecycleTracker({
   status,
   activationBlockerCount,
+  publicationAssessment,
   passportCount,
   embedded = false,
 }: BatchLifecycleTrackerProps) {
   const isActive = status === "ACTIVE";
   const isArchived = status === "ARCHIVED";
   const isDraft = !isActive && !isArchived;
-  const complianceReady = activationBlockerCount === 0;
+  const complianceReady = publicationAssessment === "ready";
 
   const stages: { id: string; label: string; state: StageState }[] = [
     { id: "created", label: "Created", state: "done" },
     {
       id: "compliance",
-      label: "Compliance ready",
+      label: "Publication readiness",
       state: complianceReady ? "done" : isDraft ? "current" : "done",
     },
     {
@@ -48,7 +51,7 @@ export function BatchLifecycleTracker({
       id: "passports",
       label: "Passports issued",
       state:
-        isActive && passportCount > 0
+        (isActive || isArchived) && passportCount > 0
           ? "done"
           : isActive
             ? "current"
@@ -60,8 +63,14 @@ export function BatchLifecycleTracker({
   let nextStep: string;
   if (isArchived) {
     nextStep = "This batch is archived — read-only.";
+  } else if (isDraft && publicationAssessment === "checking") {
+    nextStep = "Checking publication requirements…";
+  } else if (isDraft && publicationAssessment === "unavailable") {
+    nextStep = "Publication assessment unavailable. Retry the assessment to continue.";
   } else if (isDraft && !complianceReady) {
-    nextStep = `Next: clear ${activationBlockerCount} activation requirement${activationBlockerCount > 1 ? "s" : ""} below.`;
+    nextStep = activationBlockerCount > 0
+      ? `Next: clear ${activationBlockerCount} activation requirement${activationBlockerCount > 1 ? "s" : ""} below.`
+      : "Publication is blocked. Review the assessment again.";
   } else if (isDraft && complianceReady) {
     nextStep =
       passportCount > 0
@@ -80,6 +89,7 @@ export function BatchLifecycleTracker({
           <div key={stage.id} className="flex items-center gap-1 shrink-0">
             <div className="flex items-center gap-2 px-1">
               <span
+                aria-hidden="true"
                 className={clsx(
                   "flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-medium shrink-0",
                   stage.state === "done" && "bg-emerald-500/15 text-emerald-500",
@@ -94,6 +104,7 @@ export function BatchLifecycleTracker({
                 )}
               </span>
               <span
+                aria-current={stage.state === "current" ? "step" : undefined}
                 className={clsx(
                   "text-xs whitespace-nowrap",
                   stage.state === "current" ? "text-foreground font-medium" : "text-muted-foreground",

@@ -140,8 +140,8 @@ func (h *Handler) RunDailyAlerts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.alertService.CheckCertificateExpiries(r.Context(), 30); err != nil {
-		respondError(w, http.StatusInternalServerError, "Certificate expiry check failed")
+	if err := h.alertService.CheckCertificateReviews(r.Context(), 0); err != nil {
+		respondError(w, http.StatusInternalServerError, "Certificate review check failed")
 		return
 	}
 

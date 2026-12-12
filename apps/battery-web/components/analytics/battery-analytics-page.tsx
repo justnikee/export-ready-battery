@@ -444,9 +444,9 @@ export default function AnalyticsPage() {
                       <div className="p-1.5 rounded bg-amber-500/10 text-amber-500">
                         <AlertTriangle className="h-4 w-4" />
                       </div>
-                      <span>Certificate Expiry Outlook</span>
+                      <span>Certificate Review Outlook</span>
                     </div>
-                    <span className="text-xs font-normal text-muted-foreground">30/60/90 Days</span>
+                    <span className="text-xs font-normal text-muted-foreground">7 and 30 days</span>
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
@@ -464,10 +464,10 @@ export default function AnalyticsPage() {
                       <div className="p-1.5 rounded bg-red-500/10 text-red-500">
                         <Clock className="h-4 w-4" />
                       </div>
-                      <span>Certificate Expiry Command Center</span>
+                      <span>Certificate Review Reminders</span>
                     </div>
                     <span className="text-xs text-muted-foreground">
-                      {complianceData.expiring_certificates.length} item(s) require action
+                      {complianceData.expiring_certificates.length} item(s) due for review
                     </span>
                   </CardTitle>
                 </CardHeader>
@@ -478,18 +478,19 @@ export default function AnalyticsPage() {
                         <tr className="border-b border-border/60 text-muted-foreground font-semibold">
                           <th className="py-2.5 px-3">Batch Name</th>
                           <th className="py-2.5 px-3">Certificate Type</th>
-                          <th className="py-2.5 px-3">Expiry Date</th>
-                          <th className="py-2.5 px-3 text-right">Risk Level</th>
+                          <th className="py-2.5 px-3">Review Due Date</th>
+                          <th className="py-2.5 px-3 text-right">Review Status</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/40">
                         {complianceData.expiring_certificates.map((cert: ExpiringCertDetail, index: number) => {
-                          const date = new Date(cert.expiry_date).toLocaleDateString("en-IN", {
+                          const date = new Date(cert.review_due_on ?? cert.expiry_date).toLocaleDateString("en-IN", {
+                            timeZone: "UTC",
                             day: "numeric",
                             month: "short",
                             year: "numeric",
                           });
-                          const isExpired = cert.days_left <= 0;
+                          const reviewDue = cert.days_left <= 0;
                           return (
                             <tr key={index} className="hover:bg-muted/30 transition-colors">
                               <td className="py-3 px-3 font-semibold text-foreground">{cert.batch_name}</td>
@@ -497,13 +498,13 @@ export default function AnalyticsPage() {
                               <td className="py-3 px-3 text-muted-foreground">{date}</td>
                               <td className="py-3 px-3 text-right">
                                 <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                                  isExpired 
+                                  reviewDue
                                     ? "bg-red-500/10 text-red-500 border border-red-500/20" 
                                     : cert.days_left <= 7 
                                       ? "bg-amber-500/10 text-amber-500 border border-amber-500/20 animate-pulse" 
                                       : "bg-blue-500/10 text-blue-500 border border-blue-500/20"
                                 }`}>
-                                  {isExpired ? "Expired" : `${cert.days_left} days left`}
+                                  {reviewDue ? "Review due" : `Review in ${cert.days_left} days`}
                                 </span>
                               </td>
                             </tr>
@@ -557,7 +558,7 @@ export default function AnalyticsPage() {
                             {item.due_date && (
                               <>
                                 <span>•</span>
-                                <span>Due: {new Date(item.due_date).toLocaleDateString()}</span>
+                                <span>Due: {new Date(item.due_date).toLocaleDateString(undefined, item.type === "CERT_EXPIRY" ? { timeZone: "UTC" } : undefined)}</span>
                               </>
                             )}
                           </div>

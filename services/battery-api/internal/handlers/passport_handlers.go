@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/anvayalabs/battery-api/internal/auth"
 	"github.com/anvayalabs/battery-api/internal/middleware"
 	"github.com/anvayalabs/battery-api/internal/models"
+	"github.com/anvayalabs/battery-api/internal/repository"
 	"github.com/anvayalabs/battery-api/internal/services"
 
 	"github.com/google/uuid"
@@ -121,6 +123,10 @@ func (h *Handler) ResolvePassport(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		passport, err = h.repo.GetPassportBySerialForTenant(r.Context(), tenantID, q)
+		if errors.Is(err, repository.ErrAmbiguousPassportSerial) {
+			respondError(w, http.StatusConflict, "This serial matches multiple packs. Scan the exact passport QR code or enter its UUID.")
+			return
+		}
 		if err != nil {
 			respondError(w, http.StatusNotFound, "Passport not found")
 			return

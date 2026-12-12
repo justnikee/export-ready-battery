@@ -1,13 +1,16 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/anvayalabs/battery-api/internal/models"
 	"github.com/anvayalabs/battery-api/internal/repository"
+	"github.com/anvayalabs/battery-api/internal/schema"
 	"github.com/google/uuid"
 )
 
@@ -43,8 +46,9 @@ func CalculateEstimatedDVA(s models.BatchSpec) float64 {
 
 // BatchCreationValidationResult is the output of batch creation validation.
 type BatchCreationValidationResult struct {
-	Valid  bool                   `json:"valid"`
-	Errors []BatchValidationError `json:"errors,omitempty"`
+	Valid     bool                   `json:"valid"`
+	Errors    []BatchValidationError `json:"errors,omitempty"`
+	Readiness BatchReadiness         `json:"readiness"`
 }
 
 // BatchValidationError represents a single validation failure.
@@ -75,10 +79,8 @@ func NewBatchCreationValidator(batchService *BatchService, validationService *Va
 // The request is NOT mutated. Security overrides that the handler would silently
 // apply are instead surfaced as validation errors.
 func (v *BatchCreationValidator) Validate(ctx context.Context, req models.CreateBatchRequest, tenant *models.Tenant) BatchCreationValidationResult {
-	var errs []BatchValidationError
-	addError := func(field, message string) {
-		errs = append(errs, BatchValidationError{Field: field, Message: message})
-	}
+	result := BatchCreationValidationResult{Valid: true, Readiness: NewBatchReadiness(BatchReadinessCreation)}
+	addError := result.AddError
 
 	// 2. tenant_id required
 	if req.TenantID == uuid.Nil {
@@ -117,6 +119,9 @@ func (v *BatchCreationValidator) Validate(ctx context.Context, req models.Create
 			if validationErr != nil {
 				// Infrastructure failure (schema unreachable) — skip.
 			} else if !validationResult.Valid {
+				slices.SortStableFunc(validationResult.Errors, func(a, b schema.FieldError) int {
+					return cmp.Compare(a.Field, b.Field)
+				})
 				for _, fe := range validationResult.Errors {
 					addError(fe.Field, fe.Message)
 				}
@@ -267,8 +272,11 @@ func (v *BatchCreationValidator) Validate(ctx context.Context, req models.Create
 		addError("manufacturing_end_date", "manufacturing_end_date must be on or after manufacturing_start_date")
 	}
 
-	return BatchCreationValidationResult{
-		Valid:  len(errs) == 0,
-		Errors: errs,
-	}
+	return result
+}
+
+func (r *BatchCreationValidationResult) AddError(field, message string) {
+	r.Errors = append(r.Errors, BatchValidationError{Field: field, Message: message})
+	r.Readiness.AddIssue(BatchReadinessIssue{Field: field, Severity: "ERROR", Message: message})
+	r.Valid = false
 }

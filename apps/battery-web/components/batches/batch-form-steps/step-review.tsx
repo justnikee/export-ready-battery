@@ -18,18 +18,15 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { queryKeys } from "@/hooks/use-queries";
 import { previewBatchActivation } from "@/lib/api/batches";
 import Link from "next/link";
 import { AiBadge } from "@/components/batches/batch-form-steps/ai-badge";
 import { calculateEstimatedDVA, type BatchFormData } from "@/components/batches/batch-form-schema";
 import { batchCompletionChecks, completionBandLabel } from "@/lib/batch-completion";
 import { CompletionRing } from "@/components/batches/wizard/completion-ring";
-import {
-
-  formatBlockerLabel,
-  isProfileBlocker,
-
-} from "@/lib/activation-blockers";
+import { formatBlockerLabel, isProfileBlocker, publicationChecklist } from "@/lib/activation-blockers";
 import { isCarbonResultCurrent } from "@/lib/carbon";
 
 function Section({
@@ -132,13 +129,14 @@ function Row({
 }
 
 interface StepReviewProps {
+  workspace: string;
   buildPayload: (values: BatchFormData) => Record<string, unknown>;
   onJumpToStep: (step: number) => void;
   aiFilledFields?: Set<string>;
   iecError?: boolean;
 }
 
-export function StepReview({ buildPayload, onJumpToStep, aiFilledFields, iecError }: StepReviewProps) {
+export function StepReview({ workspace, buildPayload, onJumpToStep, aiFilledFields, iecError }: StepReviewProps) {
   const filledByAi = aiFilledFields ?? new Set<string>();
   const {
     register,
@@ -154,22 +152,26 @@ export function StepReview({ buildPayload, onJumpToStep, aiFilledFields, iecErro
   const hasErrors = Object.keys(errors).length > 0;
 
   const payload = JSON.stringify(buildPayload(values));
-  const [assessment, setAssessment] = useState<{payload: string; result?: Awaited<ReturnType<typeof previewBatchActivation>>}>();
+  const [settledPayload, setSettledPayload] = useState(payload);
   useEffect(() => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      previewBatchActivation(JSON.parse(payload), controller.signal)
-        .then(result => { if (!controller.signal.aborted) setAssessment({payload, result}); })
-        .catch(() => { if (!controller.signal.aborted) setAssessment({payload}); });
-    }, 200);
-    return () => { clearTimeout(timer); controller.abort(); };
+    const timer = setTimeout(() => setSettledPayload(payload), 200);
+    return () => clearTimeout(timer);
   }, [payload]);
-  const current = assessment?.payload === payload ? assessment : undefined;
-  const result = current?.result;
-  const activation = {blocking: [...(result?.missing ?? []), ...(result?.errors ?? [])], warnings: result?.warnings ?? []};
+  const isEditing = payload !== settledPayload;
+  const assessment = useQuery({
+    queryKey: queryKeys.batchReadinessPreview(workspace, settledPayload),
+    queryFn: ({ signal }) => previewBatchActivation(JSON.parse(settledPayload), signal),
+    enabled: Boolean(workspace) && !isEditing,
+    retry: false,
+    gcTime: 0,
+  });
+  const result = isEditing || assessment.isError ? undefined : assessment.data;
+  const creation = result?.creation_readiness;
+  const activation = publicationChecklist(result?.readiness, result);
   const activationDataBlockers = activation.blocking.filter((b) => !isProfileBlocker(b));
   const activationProfileBlockers = activation.blocking.filter((b) => isProfileBlocker(b));
-  const canActivateNow = result?.valid === true;
+  const canActivateNow = (result?.readiness ? result.readiness.status === "ready" : result?.valid === true)
+    && creation?.status !== "blocked";
 
   // Batch-form completion ring — distinct from profileReadiness() (which tracks the
   // tenant's company-level certifications, not this batch's own field values).
@@ -237,6 +239,16 @@ export function StepReview({ buildPayload, onJumpToStep, aiFilledFields, iecErro
         </div>
       </div>
 
+      {creation?.status === "blocked" && (
+        <div className="rounded-xl border border-destructive/30 p-4 text-sm">
+          <p className="font-semibold">Complete these items to create the batch</p>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            {creation.issues.map((issue, index) => <li key={`${issue.rule_id}:${index}`}>{issue.message}</li>)}
+          </ul>
+          <p className="mt-2 text-muted-foreground">You can save and exit while these items are incomplete.</p>
+        </div>
+      )}
+
       {/* Activation readiness — what it takes to ACTIVATE this batch after creating it */}
       <div className={`border rounded-xl overflow-hidden ${
         canActivateNow
@@ -251,7 +263,7 @@ export function StepReview({ buildPayload, onJumpToStep, aiFilledFields, iecErro
           )}
           <div className="flex-1 min-w-0">
             <div className="text-sm font-semibold text-foreground">
-              {!current ? "Checking activation requirements…" : !result ? "Activation assessment unavailable" : canActivateNow
+              {(isEditing || assessment.isFetching) ? "Checking activation requirements…" : !result ? "Activation assessment unavailable" : creation?.status === "blocked" && activation.blocking.length === 0 ? "Complete batch creation first" : canActivateNow
                 ? "Ready to activate right after creating"
                 : `${activation.blocking.length} item${activation.blocking.length > 1 ? "s" : ""} needed before activation`}
             </div>
@@ -275,7 +287,7 @@ export function StepReview({ buildPayload, onJumpToStep, aiFilledFields, iecErro
                   {activationDataBlockers.map((b) => (
                     <li key={b} className="flex items-center gap-2 text-xs text-foreground font-semibold">
                       <CircleDot className="h-3 w-3 shrink-0 text-amber-500/70" />
-                      {formatBlockerLabel(b)}
+                      {activation.labels?.[b] ?? formatBlockerLabel(b)}
                     </li>
                   ))}
                 </ul>
@@ -299,7 +311,7 @@ export function StepReview({ buildPayload, onJumpToStep, aiFilledFields, iecErro
                   {activationProfileBlockers.map((b) => (
                     <li key={b} className="flex items-center gap-2 text-xs text-muted-foreground">
                       <CircleDot className="h-3 w-3 shrink-0 text-muted-foreground/50" />
-                      {formatBlockerLabel(b)}
+                      {activation.labels?.[b] ?? formatBlockerLabel(b)}
                     </li>
                   ))}
                 </ul>

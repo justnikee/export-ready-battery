@@ -11,12 +11,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/context/auth-context";
-import { queryKeys, useBatteryModel } from "@/hooks/use-queries";
+import { queryKeys, useBatteryModel, useBatteryModelRevision } from "@/hooks/use-queries";
 import {
   batteryModelError, createBatteryModelDraft, releaseBatteryModelDraft, saveBatteryModelDraft,
   type BatteryModelRevision, type IntendedBatteryPart, type ModelRevisionSpecs,
 } from "@/lib/api/battery-models";
 import { canWrite } from "@/lib/rbac";
+import { BatchStatusBadge } from "@/components/shared/status-badges";
 import { ModelPagination } from "./battery-models-page";
 
 const categories: Record<string, string> = {
@@ -27,17 +28,28 @@ const categories: Record<string, string> = {
   SLI: "Starting, lighting and ignition",
 };
 
-export function BatteryModelDetail({ modelId }: { modelId: string }) {
+export function BatteryModelDetail({ modelId, initialRevisionId }: { modelId: string; initialRevisionId?: string }) {
   const { user } = useAuth();
   const tenantId = user?.tenant_id ?? "";
   const writable = canWrite(user?.role);
   const [page, setPage] = useState(1);
-  const [selectedId, setSelectedId] = useState<string>();
+  const [selectedId, setSelectedId] = useState(initialRevisionId);
+  const [batchPage, setBatchPage] = useState(1);
   const [creating, setCreating] = useState(false);
   const queryClient = useQueryClient();
   const detail = useBatteryModel(tenantId, modelId, page);
   const data = detail.data;
-  const selected = data?.revisions.find((revision) => revision.id === selectedId) ?? data?.revisions[0];
+  const visibleRevision = selectedId
+    ? data?.revisions.find((revision) => revision.id === selectedId)
+    : data?.revisions[0];
+  const usageId = visibleRevision && !visibleRevision.released_at ? "" : visibleRevision?.id ?? selectedId ?? "";
+  const usage = useBatteryModelRevision(tenantId, modelId, usageId, batchPage);
+  const selected = visibleRevision ?? usage.data?.revision;
+
+  function selectRevision(id?: string) {
+    setSelectedId(id);
+    setBatchPage(1);
+  }
   const hasDraft = page === 1 && data?.revisions.some((revision) => !revision.released_at);
 
   async function refresh() {
@@ -48,7 +60,7 @@ export function BatteryModelDetail({ modelId }: { modelId: string }) {
     setCreating(true);
     try {
       const revision = await createBatteryModelDraft(modelId);
-      setSelectedId(revision.id);
+      selectRevision(revision.id);
       await refresh();
     } catch (error) {
       toast.error(batteryModelError(error, "Could not create the next draft."));
@@ -93,7 +105,7 @@ export function BatteryModelDetail({ modelId }: { modelId: string }) {
                   variant={selected?.id === revision.id ? "secondary" : "ghost"}
                   aria-current={selected?.id === revision.id ? "true" : undefined}
                   className="w-full justify-between"
-                  onClick={() => setSelectedId(revision.id)}
+                  onClick={() => selectRevision(revision.id)}
                 >
                   Revision {revision.revision_number}
                   <Badge variant={revision.released_at ? "default" : "outline"}>{revision.released_at ? "Released" : "Draft"}</Badge>
@@ -102,12 +114,41 @@ export function BatteryModelDetail({ modelId }: { modelId: string }) {
               <ModelPagination
                 page={page}
                 hasMore={data.has_more}
-                onChange={(nextPage) => { setSelectedId(undefined); setPage(nextPage); }}
+                onChange={(nextPage) => { selectRevision(); setPage(nextPage); }}
               />
             </nav>
-            {selected && (
-              <RevisionPanel key={`${tenantId}:${selected.id}:${selected.version}`} revision={selected} writable={writable} refresh={refresh} />
-            )}
+            <div className="min-w-0 space-y-4">
+              {selected && (
+                <RevisionPanel key={`${tenantId}:${selected.id}:${selected.version}`} revision={selected} writable={writable} refresh={refresh} />
+              )}
+              {usageId && (
+                <section className="space-y-3 rounded-md border bg-card p-4" aria-label="Batches using this revision">
+                  <h2 className="text-lg font-semibold">Batches using {selected ? `Revision ${selected.revision_number}` : "this revision"}</h2>
+                  {usage.isPending && <p role="status">Loading batches…</p>}
+                  {usage.isError && <p role="alert">
+                    {batteryModelError(usage.error, "Could not load this revision and its batches.")}
+                    <Button variant="link" onClick={() => void usage.refetch()}>Try again</Button>
+                  </p>}
+                  {usage.data && (
+                    <>
+                      {usage.data.batches.length ? (
+                        <ul className="divide-y">
+                          {usage.data.batches.map((batch) => (
+                            <li key={batch.id} className="flex flex-wrap items-center gap-2 py-2">
+                              <Link className="font-medium underline underline-offset-2" href={`/dashboard/batches/${encodeURIComponent(batch.id)}`}>
+                                {batch.batch_name || "Unnamed batch"}
+                              </Link>
+                              <BatchStatusBadge status={batch.status} />
+                            </li>
+                          ))}
+                        </ul>
+                      ) : <p className="text-sm text-muted-foreground">No batches use this revision.</p>}
+                      <ModelPagination page={batchPage} hasMore={usage.data.has_more} onChange={setBatchPage} />
+                    </>
+                  )}
+                </section>
+              )}
+            </div>
           </div>
         </>
       )}

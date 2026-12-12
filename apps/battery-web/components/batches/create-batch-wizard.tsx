@@ -17,6 +17,8 @@ import { WizardStepRail } from "@/components/batches/wizard/wizard-step-rail";
 import { WizardSummaryPanel } from "@/components/batches/wizard/wizard-summary-panel";
 import api from "@/lib/api";
 import { toast } from "sonner";
+import { createProductionBatch, getWorkspaceBatchDraft, saveWorkspaceBatchDraft } from "@/lib/api/batches";
+import { getApiErrorMessage, toApiError } from "@/lib/utils";
 import { PlusCircle, ChevronLeft, ChevronRight, Check } from "lucide-react";
 import { uploadStagingComplianceDoc } from "@/lib/api/compliance-docs";
 import { useQueryClient } from "@tanstack/react-query";
@@ -32,7 +34,6 @@ import {
 } from "@/components/batches/batch-form-schema";
 import {
   scheduleDraftSave,
-  saveDraftSlot,
   loadDraftSlot,
   deleteDraftSlot,
 } from "@/lib/batch-draft";
@@ -51,6 +52,8 @@ import {
 
 interface CreateBatchWizardProps {
   onBatchCreated: () => void;
+  resumeDraftId?: string | null;
+  onResumeHandled?: () => void;
 }
 
 const STEPS = [
@@ -95,7 +98,7 @@ const STEP_DESC_KEYS: Record<string, string> = {
   "Verify & submit": "wizard_step_review_desc",
 };
 
-export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
+export function CreateBatchWizard({ onBatchCreated, resumeDraftId, onResumeHandled }: CreateBatchWizardProps) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -116,7 +119,11 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
   const [step, setStep] = useState(0);
   const [isValidating, setIsValidating] = useState(false);
   const [isSubmitReady, setIsSubmitReady] = useState(false);
-  const [currentDraftId, setCurrentDraftId] = useState<string>("");
+  const [currentDraftId, setCurrentDraftId] = useState("");
+  const [sharedVersion, setSharedVersion] = useState(0);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const saveInProgress = useRef(false);
+  const tenantId = user?.tenant_id;
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   // Briefly true right after a draft write, to pulse the "Saved" indicator
   // once rather than animate it forever.
@@ -212,25 +219,6 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
   const marketRegion = watch("marketRegion");
   const cellSource = watch("cellSource");
   const batteryCategory = watch("batteryCategory");
-
-  // Default certifications: CE for EU/GLOBAL; AIS only for India traction (EV/LMT).
-  useEffect(() => {
-    if (!wizardOpen) return
-    const currentCerts = watch("certifications")
-    const isDefault =
-      JSON.stringify(currentCerts) === JSON.stringify(["AIS-156", "AIS-038"]) ||
-      JSON.stringify(currentCerts) === JSON.stringify(["CE"]) ||
-      currentCerts.length === 0
-    if (!isDefault) return
-
-    const traction = batteryCategory === "EV" || batteryCategory === "LMT"
-    if (marketRegion === "INDIA") {
-      setValue("certifications", traction ? ["AIS-156", "AIS-038"] : [], { shouldValidate: false })
-    } else if (marketRegion === "EU" || marketRegion === "GLOBAL") {
-      setValue("certifications", ["CE"], { shouldValidate: false })
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [marketRegion, batteryCategory, wizardOpen])
 
   // Fetch templates via React Query (cached, deduped)
   const { data: templatesData } = useTemplates(user?.tenant_id, "BATTERY");
@@ -378,14 +366,14 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
 
   // Auto-save draft on form changes (debounced)
   useEffect(() => {
-    if (!wizardOpen || !user || !currentDraftId) return;
+    if (!wizardOpen || !user || !currentDraftId || sharedVersion > 0) return;
     const subscription = watch((value) => {
       if (isDirty) {
         scheduleDraftSave(user.tenant_id, currentDraftId, value as BatchFormData, step, flagSaved);
       }
     });
     return () => subscription.unsubscribe();
-  }, [watch, isDirty, user, wizardOpen, step, currentDraftId, flagSaved]);
+  }, [watch, isDirty, user, wizardOpen, step, currentDraftId, sharedVersion, flagSaved]);
 
   // Re-fills euRepresentative*/eprNumber/bisNumber from the org profile.
   // Only touches fields that are currently empty, so it's safe to call again
@@ -509,12 +497,14 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
       "casingCostImported", "casingCostDomestic", "labourOverheadCost",
       "dvaSource", "auditedDva", "pliCompliant", "batteryCategory",
       "carbonFootprint", "expectedLifetime", "warrantyMonths",
-      "manufacturingStartDate", "manufacturingEndDate",
+      "manufacturingStartDate", "manufacturingEndDate", "modelRevisionId",
+      "docUploadUrl", "uploadedFileUrl", "chemistry", "capacity",
     ],
   });
   useEffect(() => {
     if (!wizardOpen || !user) return;
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    let cancelled = false;
     debounceRef.current = setTimeout(async () => {
       // Only validate if we have minimum required fields
       const currentValues = getValues();
@@ -522,9 +512,11 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
       try {
         const payload = buildValidationPayload(currentValues, user);
         const result = await batchValidation.mutateAsync(payload);
-        if (result.errors && result.errors.length > 0) {
+        if (cancelled) return;
+        const issues = result.readiness?.issues.filter((issue) => issue.status === "blocking") ?? result.errors ?? [];
+        if (issues.length > 0) {
           const mapped: Record<string, string> = {};
-          result.errors.forEach((err) => {
+          issues.forEach((err) => {
             const formPath = mapBackendFieldToFormPath(err.field);
             mapped[formPath] = err.message;
           });
@@ -537,6 +529,7 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
       }
     }, 500);
     return () => {
+      cancelled = true;
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -546,6 +539,11 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
   // user has already reached — surfacing errors for fields on future steps
   // before the user has even seen them is just noise.
   useEffect(() => {
+    for (const field of Object.keys(methods.getValues()) as (keyof BatchFormData)[]) {
+      if (methods.getFieldState(field).error?.type === "backend" && !backendValidationErrors[field]) {
+        methods.clearErrors(field);
+      }
+    }
     Object.entries(backendValidationErrors).forEach(([path, message]) => {
       if (getStepForField(path) > step) return;
       methods.setError(path as keyof BatchFormData, { type: "backend", message });
@@ -574,8 +572,8 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
       carbonFootprint: (specs.carbon_footprint as string) || "",
       countryOfOrigin: (specs.country_of_origin as string) || "",
       recyclable: (specs.recyclable as boolean) || false,
-      certifications: (specs.certifications as string[]) || ["CE"],
-      ceMarking: (specs.ce_marking as boolean) || false,
+      certifications: [],
+      ceMarking: false,
       carbonPerformanceClass: (specs.carbon_performance_class as string) || "",
       removableAndReplaceable: (specs.removable_and_replaceable as boolean) || false,
       notifiedBodyNumber: (specs.notified_body_number as string) || "",
@@ -648,41 +646,57 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
     toast.success(`Loaded "${template.name}" template (${template.market_region} market)`);
   };
 
-  // Resume a saved draft slot, selected from the entry modal
-  const handleResumeDraftSlot = (draftId: string) => {
-    if (!user) return;
-    const slot = loadDraftSlot(user.tenant_id, draftId);
+  const resumeDraft = useCallback((id: string, data: Partial<BatchFormData>, savedStep: number, savedAt: string, version: number) => {
+    reset({
+      ...defaultBatchFormValues,
+      ...data,
+      // Browser-only recovery predates explicit declarations.
+      certifications: [],
+      ceMarking: version > 0 && data.ceMarking === true,
+      materialComposition: { ...defaultBatchFormValues.materialComposition, ...data.materialComposition },
+      hazardousSubstances: { ...defaultBatchFormValues.hazardousSubstances, ...data.hazardousSubstances },
+    });
+    setCurrentDraftId(id);
+    setSharedVersion(version);
+    setLastSavedAt(savedAt);
+    setPendingAiMode(undefined);
+    setAiFilledFields(new Set());
+    setSettingsFilledFields(new Set());
+    setStep(Math.max(0, Math.min(savedStep, STEPS.length - 1)));
+    setEntryOpen(false);
+    setWizardOpen(true);
+  }, [reset]);
+
+  useEffect(() => {
+    if (!resumeDraftId || !tenantId) return;
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const draft = await getWorkspaceBatchDraft(resumeDraftId, controller.signal);
+        if (!controller.signal.aborted && draft.data) {
+          resumeDraft(draft.id, draft.data, draft.step, draft.updated_at, draft.version);
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          toast.error(await getApiErrorMessage(error, "Could not open the workspace draft."));
+          void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBatchDrafts(tenantId) });
+        }
+      } finally {
+        if (!controller.signal.aborted) onResumeHandled?.();
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, [resumeDraftId, tenantId, resumeDraft, onResumeHandled, queryClient]);
+
+  const handleResumeDraftSlot = (id: string) => {
+    if (!tenantId) return;
+    const slot = loadDraftSlot(tenantId, id);
     if (!slot) {
-      toast.error("Draft is no longer available.");
+      toast.error("Draft is no longer available on this device.");
       return;
     }
-    try {
-      reset({
-        ...defaultBatchFormValues,
-        ...slot.data,
-        // Ensure nested objects are preserved even if the draft predates new fields
-        materialComposition: {
-          ...defaultBatchFormValues.materialComposition,
-          ...(slot.data.materialComposition || {}),
-        },
-        hazardousSubstances: {
-          ...defaultBatchFormValues.hazardousSubstances,
-          ...(slot.data.hazardousSubstances || {}),
-        },
-      });
-      setCurrentDraftId(draftId);
-      setLastSavedAt(slot.savedAt);
-      setPendingAiMode(undefined);
-      setAiFilledFields(new Set());
-      setSettingsFilledFields(new Set());
-      setStep(Math.min(slot.step, STEPS.length - 1));
-      setEntryOpen(false);
-      setWizardOpen(true);
-      toast.success("Draft resumed");
-    } catch {
-      toast.error("Draft is corrupted or outdated.");
-      deleteDraftSlot(user.tenant_id, draftId);
-    }
+    resumeDraft(id, slot.data, slot.step, slot.savedAt, 0);
   };
 
   // Entry modal selection — seed the wizard's form state and open it
@@ -694,6 +708,7 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
     if (choice.type === "template") {
       handleTemplateSelect(choice.templateId);
       setCurrentDraftId(crypto.randomUUID());
+      setSharedVersion(0);
       setLastSavedAt(null);
       setPendingAiMode(undefined);
       setAiFilledFields(new Set());
@@ -710,6 +725,7 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
       marketRegion: choice.market,
     });
     setCurrentDraftId(crypto.randomUUID());
+    setSharedVersion(0);
     setLastSavedAt(null);
     setPendingAiMode(choice.type === "ai-pdf" ? "pdf" : choice.type === "ai-nl" ? "nl" : undefined);
     setAiFilledFields(new Set());
@@ -808,32 +824,40 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
     if (step > 0) setStep((s) => s - 1);
   };
 
-  // Explicit "Save & Exit" — flushes the draft immediately instead of
-  // relying on the 5s-debounced autosave, so closing right after a quick
-  // edit can't silently drop it.
-  const handleSaveAndExit = () => {
-    if (!user || !currentDraftId) {
+  const handleSaveAndExit = async () => {
+    if (!tenantId || !currentDraftId || saveInProgress.current || isUploading) return;
+    saveInProgress.current = true;
+    setSavingDraft(true);
+    try {
+      const saved = await saveWorkspaceBatchDraft(currentDraftId, {
+        data: getValues(),
+        step,
+        version: sharedVersion,
+      });
+      setSharedVersion(saved.version);
+      deleteDraftSlot(tenantId, currentDraftId);
       setWizardOpen(false);
-      return;
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBatchDrafts(tenantId) });
+      toast.success(saved.readiness?.status === "ready" ? "Draft saved to the workspace. Resume it from Batches." : "Draft saved to the workspace.");
+    } catch (error) {
+      toast.error(await getApiErrorMessage(error, "Could not save the workspace draft. Your form is still open."));
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBatchDrafts(tenantId) });
+    } finally {
+      saveInProgress.current = false;
+      setSavingDraft(false);
     }
-    saveDraftSlot(user.tenant_id, currentDraftId, watch(), step);
-    flagSaved();
-    setWizardOpen(false);
-    toast.success("Draft saved — resume it anytime from Create Batch");
   };
 
-  // Submit
   const onSubmit = async (data: BatchFormData) => {
-    if (!user) return;
+    if (!user || saveInProgress.current) return;
+    saveInProgress.current = true;
     setIsLoading(true);
     try {
       const payload = buildValidationPayload(data, user);
-
-      const createRes = await api.post<{ batch?: { id?: string } }>(
-        "/batches",
-        payload,
-      );
-      const newBatchId = createRes.data?.batch?.id;
+      if (sharedVersion > 0) {
+        payload.wizard_draft = { id: currentDraftId, version: sharedVersion };
+      }
+      const { id: newBatchId } = await createProductionBatch(payload);
 
       // Persist the calculator payload after create (screening estimate). Free-text
       // carbonFootprint is already on specs; the gate only reads this JSON.
@@ -887,11 +911,13 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
 
       toast.success("Batch created successfully");
       setWizardOpen(false);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBatchDrafts(user.tenant_id) });
       onBatchCreated();
       reset({ ...defaultBatchFormValues, manufacturer: user?.company_name || "" });
       setStep(0);
       if (currentDraftId) deleteDraftSlot(user.tenant_id, currentDraftId);
       setCurrentDraftId("");
+      setSharedVersion(0);
       setLastSavedAt(null);
       setAiFilledFields(new Set());
       setSettingsFilledFields(new Set());
@@ -905,6 +931,11 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
         );
       }
     } catch (error: unknown) {
+      if (toApiError(error).response?.status === 409) {
+        toast.error(await getApiErrorMessage(error, "This draft changed. Reopen it from Batches."));
+        void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBatchDrafts(user.tenant_id) });
+        return;
+      }
       const failure = describeBatchCreationError(error as BatchCreationError);
       failure.fields.forEach(({ field, message }) => {
         setError(field as keyof BatchFormData, { type: "manual", message });
@@ -924,6 +955,7 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
         duration: 15000,
       });
     } finally {
+      saveInProgress.current = false;
       setIsLoading(false);
     }
   };
@@ -941,7 +973,7 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
         templates={templates}
         onChoice={handleEntryChoice}
       />
-      <Dialog open={wizardOpen} onOpenChange={setWizardOpen}>
+      <Dialog open={wizardOpen} onOpenChange={(open) => { if (!saveInProgress.current) setWizardOpen(open); }}>
         <DialogContent className="flex flex-col w-screen h-screen max-w-none sm:max-w-none top-0 left-0 translate-x-0 translate-y-0 rounded-none border-0 p-0 gap-0 bg-background text-foreground">
           <FormProvider {...methods}>
             <form
@@ -1031,7 +1063,7 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
                         onFillFromProfile={handleFillComplianceFromProfile}
                       />
                     )}
-                    {step === 2 && <StepReview buildPayload={(data) => buildValidationPayload(data, user)} onJumpToStep={setStep} aiFilledFields={aiFilledFields} iecError={iecError} />}
+                    {step === 2 && <StepReview workspace={user ? `${user.tenant_id}:${user.id}` : ""} buildPayload={(data) => buildValidationPayload(data, user)} onJumpToStep={setStep} aiFilledFields={aiFilledFields} iecError={iecError} />}
                   </div>
                 </div>
 
@@ -1044,7 +1076,7 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
               {/* Footer */}
               <div className="flex items-center justify-between border-t border-border px-6 py-4 shrink-0">
                 <div className="flex items-center gap-3">
-                  <Button type="button" variant="outline" onClick={goBack} disabled={step === 0 || isLoading}>
+                  <Button type="button" variant="outline" onClick={goBack} disabled={step === 0 || isLoading || savingDraft}>
                     <ChevronLeft className="mr-2 h-4 w-4" />
                     {t("wizard_back")}
                   </Button>
@@ -1054,22 +1086,22 @@ export function CreateBatchWizard({ onBatchCreated }: CreateBatchWizardProps) {
                   {lastSavedAt && (
                     <span className="text-[10px] text-muted-foreground hidden sm:inline-flex items-center gap-1">
                       <span className={`h-1.5 w-1.5 rounded-full bg-emerald-500 ${saveFlash ? "animate-pulse" : ""}`} />
-                      {saveFlash ? "Saving…" : "Saved"}
+                      {sharedVersion > 0 ? "Workspace draft" : "Saved on this device"}
                     </span>
                   )}
                 </div>
 
                 <div className="flex items-center gap-3">
-                  <Button type="button" variant="ghost" onClick={handleSaveAndExit} disabled={isLoading}>
-                    {t("wizard_save_exit")}
+                  <Button type="button" variant="ghost" onClick={handleSaveAndExit} disabled={isLoading || savingDraft || isUploading}>
+                    {savingDraft ? "Saving to workspace…" : t("wizard_save_exit")}
                   </Button>
                   {step < STEPS.length - 1 ? (
-                    <Button type="button" onClick={goNext} disabled={isLoading || isValidating}>
+                    <Button type="button" onClick={goNext} disabled={isLoading || savingDraft || isValidating}>
                       {t("wizard_next")}: {translatedSteps[step + 1].label}
                       <ChevronRight className="ml-2 h-4 w-4" />
                     </Button>
                   ) : (
-                    <Button type="submit" disabled={isLoading || !isSubmitReady}>
+                    <Button type="submit" disabled={isLoading || savingDraft || isUploading || !isSubmitReady}>
                       {isLoading ? t("wizard_creating") : t("wizard_create_batch")}
                     </Button>
                   )}

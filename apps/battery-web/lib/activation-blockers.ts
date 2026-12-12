@@ -1,3 +1,5 @@
+import type { BatchActivationAssessment, BatchReadiness } from "@/lib/api/batches";
+
 /**
  * Activation readiness — the single source of truth for "what's blocking this
  * batch from being activated". Mirrors the backend gate in
@@ -11,6 +13,26 @@
 export interface ActivationBlockers {
   blocking: string[];
   warnings: string[];
+  labels?: Record<string, string>;
+}
+
+
+// Adapt the structured server assessment to the existing checklist. Keep
+// field paths for edit actions and the old arrays for rolling deployments.
+export function publicationChecklist(
+  readiness: BatchReadiness | null | undefined,
+  legacy?: BatchActivationAssessment | null,
+): ActivationBlockers {
+  if (!readiness) {
+    return { blocking: [...(legacy?.missing ?? []), ...(legacy?.errors ?? [])], warnings: legacy?.warnings ?? [] };
+  }
+  const labels = Object.fromEntries(readiness.issues.filter((issue) => issue.status === "blocking")
+    .map((issue) => [issue.field, issue.message]));
+  return {
+    blocking: Object.keys(labels),
+    labels,
+    warnings: readiness.issues.filter((issue) => issue.status === "warning").map((issue) => issue.message),
+  };
 }
 
 /** Tenant/profile fields the activation gate reads. */

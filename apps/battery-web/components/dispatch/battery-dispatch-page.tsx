@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import api from "@/lib/api";
+import { toApiError } from "@/lib/utils";
 import { resolvePassport } from "@/lib/api/lifecycle";
 import { parseDispatchScan, shouldShipAfterActivateFailure } from "@/lib/dispatch-scan";
 import { toast } from "sonner";
@@ -204,9 +205,16 @@ export default function DispatchPage() {
     try {
       const resolved = await resolvePassport(parsed.serial);
       addScanned(resolved.uuid, raw);
-    } catch {
+    } catch (error) {
       playSound("error");
-      toast.error("Serial not found in this workspace");
+      const response = toApiError(error).response;
+      let message = "Could not look up this serial. Try again.";
+      if (response?.status === 409) {
+        message = response.data?.error ?? "Scan the exact passport QR code or enter its UUID.";
+      } else if (response?.status === 404) {
+        message = "Serial not found in this workspace";
+      }
+      toast.error(message);
       setInputValue("");
     }
   };

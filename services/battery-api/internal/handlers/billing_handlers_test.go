@@ -235,6 +235,7 @@ func TestActivateBatch_ComplianceBlocked(t *testing.T) {
 	tenant := validBillingTenant(tenantID)
 
 	mockRepo.On("GetBatch", mock.Anything, batchID, tenantID).Return(batch, nil)
+	mockRepo.On("GetComponentTreeByBatch", mock.Anything, batchID, tenantID).Return(nil, nil)
 	mockRepo.On("GetTenant", mock.Anything, tenantID).Return(tenant, nil)
 
 	rr := httptest.NewRecorder()
@@ -265,6 +266,7 @@ func TestActivateBatch_InsufficientQuota(t *testing.T) {
 	tenant := validBillingTenant(tenantID)
 
 	mockRepo.On("GetBatch", mock.Anything, batchID, tenantID).Return(batch, nil)
+	mockRepo.On("GetComponentTreeByBatch", mock.Anything, batchID, tenantID).Return(nil, nil)
 	mockRepo.On("GetTenant", mock.Anything, tenantID).Return(tenant, nil)
 	mockRepo.On("ActivateBatchAtomic", mock.Anything, batchID, tenantID, mock.Anything).Return(0, repository.ErrInsufficientQuota)
 
@@ -294,6 +296,7 @@ func TestActivateBatch_RejectsChangedPublicationQuoteUnderLock(t *testing.T) {
 			tenant := validBillingTenant(tenantID)
 			tenant.QuotaBalance = 5
 			mockRepo.On("GetBatch", mock.Anything, batch.ID, tenantID).Return(batch, nil)
+			mockRepo.On("GetComponentTreeByBatch", mock.Anything, batch.ID, tenantID).Return(nil, nil)
 			mockRepo.On("GetTenant", mock.Anything, tenantID).Return(tenant, nil)
 			mockRepo.On("ActivateBatchAtomic", mock.Anything, batch.ID, tenantID, mock.Anything).
 				Run(func(args mock.Arguments) {
@@ -329,6 +332,7 @@ func TestActivateBatch_Success(t *testing.T) {
 	tenant := validBillingTenant(tenantID)
 
 	mockRepo.On("GetBatch", mock.Anything, batchID, tenantID).Return(batch, nil)
+	mockRepo.On("GetComponentTreeByBatch", mock.Anything, batchID, tenantID).Return(nil, nil)
 	mockRepo.On("GetTenant", mock.Anything, tenantID).Return(tenant, nil)
 	mockRepo.On("ActivateBatchAtomic", mock.Anything, batchID, tenantID, mock.Anything).Return(4, nil)
 	mockRepo.On("UpdateBatchComplianceResult", mock.Anything, batchID, mock.Anything, mock.Anything).Return(nil).Once()
@@ -368,6 +372,7 @@ func TestActivateBatch_AtomicFailure(t *testing.T) {
 	tenant := validBillingTenant(tenantID)
 
 	mockRepo.On("GetBatch", mock.Anything, batchID, tenantID).Return(batch, nil)
+	mockRepo.On("GetComponentTreeByBatch", mock.Anything, batchID, tenantID).Return(nil, nil)
 	mockRepo.On("GetTenant", mock.Anything, tenantID).Return(tenant, nil)
 	mockRepo.On("ActivateBatchAtomic", mock.Anything, batchID, tenantID, mock.Anything).Return(0, errors.New("transaction failed"))
 
@@ -392,6 +397,7 @@ func TestActivateBatch_LedgerFailureRollsBack(t *testing.T) {
 	tenant := validBillingTenant(tenantID)
 
 	mockRepo.On("GetBatch", mock.Anything, batchID, tenantID).Return(batch, nil)
+	mockRepo.On("GetComponentTreeByBatch", mock.Anything, batchID, tenantID).Return(nil, nil)
 	mockRepo.On("GetTenant", mock.Anything, tenantID).Return(tenant, nil)
 	mockRepo.On("ActivateBatchAtomic", mock.Anything, batchID, tenantID, mock.Anything).Return(0, errors.New("transaction failed"))
 

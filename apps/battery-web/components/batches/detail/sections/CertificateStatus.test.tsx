@@ -1,97 +1,53 @@
-import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { render, screen, within } from "@testing-library/react";
 import { CertificateStatus } from "./CertificateStatus";
 import { createMockBatch, createEmptyMockBatch } from "../__mocks__/batch.mock";
-import type { CertExpiryResult } from "../types";
-
-const mockGetCertificateExpiry = (
-  _dateStr: string | undefined,
-  _validityMonths: number,
-): CertExpiryResult => ({
-  status: "valid",
-  expiryDate: "2027-01-15",
-  daysRemaining: 365,
-});
-
-const mockGetExpired = (
-  _dateStr: string | undefined,
-  _validityMonths: number,
-): CertExpiryResult => ({
-  status: "expired",
-  expiryDate: "2024-01-15",
-  daysRemaining: null,
-});
-
-const mockGetWarning = (
-  _dateStr: string | undefined,
-  _validityMonths: number,
-): CertExpiryResult => ({
-  status: "warning",
-  expiryDate: "2026-08-07",
-  daysRemaining: 30,
-});
 
 describe("CertificateStatus", () => {
-  it("renders section title", () => {
-    render(
-      <CertificateStatus
-        batch={createMockBatch()}
-        getCertificateExpiry={mockGetCertificateExpiry}
-      />,
-    );
-    expect(screen.getByText("Certificate Tracker")).toBeInTheDocument();
+  it("shows recorded dates as reminders without asserting a stated expiry", () => {
+    const batch = createMockBatch();
+    batch.certificate_reviews = [{
+      field: "bis_certificate_issue_date", cert_type: "BIS IS 16046",
+      date_label: "Issue date", review_months: 24, date_status: "recorded",
+      recorded_on: "2024-02-29", review_due_on: "2026-02-28", days_until_review: 0,
+    }];
+    render(<CertificateStatus batch={batch} />);
+    const bis = within(screen.getByText("BIS IS 16046").closest("li")!);
+    expect(bis.getByText("Batch record")).toBeInTheDocument();
+    expect(bis.getByText("Issue date 2024-02-29")).toBeInTheDocument();
+    expect(bis.getByText("Review due 2026-02-28 · 24 months from recorded date")).toBeInTheDocument();
+    expect(screen.getByText(/stated expiry is unavailable/i)).toBeInTheDocument();
   });
 
-  it("renders empty state when no certificates", () => {
-    render(
-      <CertificateStatus
-        batch={createEmptyMockBatch()}
-        getCertificateExpiry={mockGetCertificateExpiry}
-      />,
-    );
-    expect(screen.getByText("No certificates uploaded yet")).toBeInTheDocument();
+  it("does not assign a reminder to an invalid legacy date", () => {
+    const batch = createEmptyMockBatch();
+    batch.certificate_reviews = [{
+      field: "un38_3_test_date", cert_type: "UN38.3",
+      date_label: "Test date", review_months: 24, date_status: "invalid",
+      recorded_on: null, review_due_on: null, days_until_review: null,
+    }];
+    render(<CertificateStatus batch={batch} />);
+    expect(screen.getByText("Recorded date could not be read")).toBeInTheDocument();
+    expect(screen.queryByText(/review due/i)).not.toBeInTheDocument();
   });
 
-  it("renders certificate cards for valid certs", () => {
-    render(
-      <CertificateStatus
-        batch={createMockBatch()}
-        getCertificateExpiry={mockGetCertificateExpiry}
-      />,
-    );
-    expect(screen.getByText("BIS IS 16046")).toBeInTheDocument();
-    expect(screen.getByText("UN38.3")).toBeInTheDocument();
-    expect(screen.getByText("IEC 62133")).toBeInTheDocument();
-    expect(screen.getByText("MSDS")).toBeInTheDocument();
+  it("distinguishes operator declarations, unattributed claims, and workspace review", () => {
+    const batch = createEmptyMockBatch();
+    batch.specs.certifications = ["AIS-156", "AIS-038"];
+    batch.specs.certification_declarations = {
+      "AIS-156": { by: "46000000-0000-4000-8000-000000000011", at: "2026-12-10T01:00:00Z" },
+    };
+    render(<CertificateStatus batch={batch} user={{ bis_r_number: "R-12345678", bis_status: "PENDING" }} />);
+    const declared = within(screen.getByText("AIS-156").closest("li")!);
+    expect(declared.getByText("Operator declaration")).toBeInTheDocument();
+    expect(declared.getByText("Declared 2026-12-10 UTC")).toBeInTheDocument();
+    const older = within(screen.getByText("AIS-038").closest("li")!);
+    expect(older.getByText("Recorded claim")).toBeInTheDocument();
+    expect(screen.getByText("Workspace document review pending")).toBeInTheDocument();
   });
 
-  it("shows valid badge for valid certs", () => {
-    render(
-      <CertificateStatus
-        batch={createMockBatch()}
-        getCertificateExpiry={mockGetCertificateExpiry}
-      />,
-    );
-    expect(screen.getAllByText("365d left").length).toBeGreaterThan(0);
-  });
-
-  it("shows expired badge for expired certs", () => {
-    render(
-      <CertificateStatus
-        batch={createMockBatch()}
-        getCertificateExpiry={mockGetExpired}
-      />,
-    );
-    expect(screen.getAllByText("Expired").length).toBeGreaterThan(0);
-  });
-
-  it("shows warning badge for expiring certs", () => {
-    render(
-      <CertificateStatus
-        batch={createMockBatch()}
-        getCertificateExpiry={mockGetWarning}
-      />,
-    );
-    expect(screen.getAllByText("30d left").length).toBeGreaterThan(0);
+  it("shows missing records without claiming an upload status", () => {
+    render(<CertificateStatus batch={createEmptyMockBatch()} />);
+    expect(screen.getByText("No certificate records available.")).toBeInTheDocument();
   });
 });

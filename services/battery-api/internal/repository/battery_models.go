@@ -160,3 +160,37 @@ func (r *Repository) modelRevisionWriteError(ctx context.Context, tenantID, mode
 	}
 	return ErrModelRevisionChanged
 }
+
+func (r *Repository) GetBatteryModelRevision(ctx context.Context, tenantID, revisionID uuid.UUID) (models.BatteryModelRevision, models.BatteryModelRevisionLink, error) {
+	var revision models.BatteryModelRevision
+	var link models.BatteryModelRevisionLink
+	err := r.db.Pool.QueryRow(ctx, `
+      SELECT r.id, r.model_id, r.revision_number, r.version, r.specs,
+             r.created_at, r.updated_at, r.released_at, r.released_by, m.name
+      FROM public.battery_model_revisions r
+      JOIN public.battery_models m ON m.tenant_id = r.tenant_id AND m.id = r.model_id
+      WHERE r.tenant_id = $1 AND r.id = $2`, tenantID, revisionID).
+		Scan(&revision.ID, &revision.ModelID, &revision.RevisionNumber, &revision.Version,
+			&revision.Specs, &revision.CreatedAt, &revision.UpdatedAt, &revision.ReleasedAt, &revision.ReleasedBy, &link.ModelName)
+	if err != nil {
+		return revision, link, err
+	}
+	link.ModelID, link.RevisionID, link.RevisionNumber = revision.ModelID, revision.ID, revision.RevisionNumber
+	return revision, link, nil
+}
+
+func (r *Repository) ListBatteryModelRevisionBatches(ctx context.Context, tenantID, revisionID uuid.UUID, limit, offset int) ([]models.BatteryModelRevisionBatch, error) {
+	rows, err := r.db.Pool.Query(ctx, `
+      SELECT id, batch_name, COALESCE(status, 'DRAFT'), created_at
+      FROM public.batches
+      WHERE tenant_id = $1 AND model_revision_id = $2 AND deleted_at IS NULL
+      ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4`, tenantID, revisionID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (models.BatteryModelRevisionBatch, error) {
+		var batch models.BatteryModelRevisionBatch
+		err := row.Scan(&batch.ID, &batch.Name, &batch.Status, &batch.CreatedAt)
+		return batch, err
+	})
+}

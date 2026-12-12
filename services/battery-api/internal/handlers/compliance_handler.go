@@ -163,13 +163,21 @@ func (h *Handler) GetBatchCompliance(w http.ResponseWriter, r *http.Request) {
 	// enforces — otherwise the UI's activation checklist understates what's
 	// actually required. Fall back to the stored result if the engine isn't wired.
 	var activation *services.ActivationComplianceResult
+	var readiness *services.BatchReadiness
 	score := batch.ComplianceScore
 	var gaps []map[string]interface{}
 	if h.batchService != nil {
 		if tenant, terr := h.repo.GetTenant(r.Context(), tenantID); terr == nil {
 			if batch.Status == models.BatchStatusDraft {
-				result := h.batchService.ValidateActivation(batch, tenant)
-				activation = &result
+				tree, err := h.repo.GetComponentTreeByBatch(r.Context(), batchID, tenantID)
+				if err == nil {
+					batch.Specs.Components = convertComponentTree(tree)
+					result := h.assessBatchPublication(batch, tenant)
+					activation = &result
+					readiness = &result.Readiness
+				} else {
+					slog.Warn("Could not load components for publication readiness", "batch_id", batchID, "error", err)
+				}
 			}
 			if result, cerr := h.batchService.EvaluateBatchCompliance(batch, tenant); cerr == nil {
 				score = result.Score
@@ -184,6 +192,7 @@ func (h *Handler) GetBatchCompliance(w http.ResponseWriter, r *http.Request) {
 		gaps = []map[string]interface{}{}
 	}
 
+	w.Header().Set("Cache-Control", "private, no-store")
 	respondJSON(w, http.StatusOK, map[string]interface{}{
 		"batch_id":         batch.ID,
 		"batch_name":       batch.BatchName,
@@ -192,6 +201,7 @@ func (h *Handler) GetBatchCompliance(w http.ResponseWriter, r *http.Request) {
 		"compliance_score": score,
 		"compliance_gaps":  gaps,
 		"activation":       activation,
+		"readiness":        readiness,
 		"gap_count":        len(gaps),
 		"status":           batch.Status,
 	})

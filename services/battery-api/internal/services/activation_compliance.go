@@ -29,10 +29,17 @@ func getDefaultRegistry() *compliance.Registry {
 
 // ActivationComplianceResult captures missing or invalid fields for activation
 type ActivationComplianceResult struct {
-	Valid    bool     `json:"valid"`
-	Missing  []string `json:"missing"`
-	Errors   []string `json:"errors"`
-	Warnings []string `json:"warnings,omitempty"`
+	Valid     bool           `json:"valid"`
+	Missing   []string       `json:"missing"`
+	Errors    []string       `json:"errors"`
+	Warnings  []string       `json:"warnings,omitempty"`
+	Readiness BatchReadiness `json:"readiness"`
+}
+
+func (r *ActivationComplianceResult) AddError(field, message string) {
+	r.Valid = false
+	r.Errors = append(r.Errors, message)
+	r.Readiness.AddIssue(BatchReadinessIssue{Field: field, Severity: "ERROR", Message: message})
 }
 
 // ValidateActivationCompliance enforces design_system.md rules at batch activation.
@@ -48,10 +55,13 @@ func ValidateActivationCompliance(batch *models.Batch, tenant *models.Tenant) Ac
 // activation-common checks first, then delegating market-specific regulatory
 // validation to the provided compliance registry.
 func validateActivationWithRegistry(batch *models.Batch, tenant *models.Tenant, registry *compliance.Registry) ActivationComplianceResult {
+	readiness := NewBatchReadiness(BatchReadinessPublication)
 	if batch == nil || tenant == nil {
+		readiness.AddIssue(BatchReadinessIssue{Field: "context", Severity: "ERROR", Message: "Batch and workspace are required"})
 		return ActivationComplianceResult{
-			Valid:   false,
-			Missing: []string{"batch and tenant are required"},
+			Valid:     false,
+			Missing:   []string{"batch and tenant are required"},
+			Readiness: readiness,
 		}
 	}
 
@@ -64,41 +74,66 @@ func validateActivationWithRegistry(batch *models.Batch, tenant *models.Tenant, 
 	errors := []string{}
 	warnings := []string{}
 
+	addMissing := func(field, legacy, message string) {
+		missing = append(missing, legacy)
+		readiness.AddIssue(BatchReadinessIssue{Field: field, Severity: "ERROR", Message: message})
+	}
+
 	// Common required fields (all markets)
 	if batch.ModelName == "" {
-		missing = append(missing, "batch.model_name")
+		addMissing("batch.model_name", "batch.model_name", "Model name is required")
 	}
 	if productType == models.ProductTypeBattery {
 		if batch.Specs.Chemistry == "" {
-			missing = append(missing, "batch.specs.chemistry")
+			addMissing("batch.specs.chemistry", "batch.specs.chemistry", "Battery chemistry is required")
 		}
 		// Capacity is treated as rated capacity for compliance purposes.
 		if batch.Specs.Capacity == "" {
-			missing = append(missing, "batch.specs.capacity (rated_capacity)")
+			addMissing("batch.specs.capacity", "batch.specs.capacity (rated_capacity)", "Rated capacity is required")
 		}
 	}
 	if batch.ManufacturingStartDate == nil {
-		missing = append(missing, "batch.manufacturing_start_date")
+		addMissing("batch.manufacturing_start_date", "batch.manufacturing_start_date", "Manufacturing start date is required")
 	}
 	if batch.ManufacturingEndDate == nil {
-		missing = append(missing, "batch.manufacturing_end_date")
+		addMissing("batch.manufacturing_end_date", "batch.manufacturing_end_date", "Manufacturing end date is required")
 	}
 
 	// Market-specific regulatory validation via the registry.
 	result, err := registry.ValidateBatch(productType, batch.MarketRegion, batch, tenant)
 	if err != nil {
 		// If no validator is registered, treat it as a hard error.
-		errors = append(errors, fmt.Sprintf("compliance registry error: %v", err))
+		message := fmt.Sprintf("compliance registry error: %v", err)
+		errors = append(errors, message)
+		readiness.AddIssue(BatchReadinessIssue{Field: "compliance_registry", Severity: "ERROR", Message: message})
 	} else {
 		missing = append(missing, result.Missing...)
 		errors = append(errors, result.Errors...)
 		warnings = append(warnings, result.Warnings...)
+		for _, gap := range result.Gaps {
+			readiness.AddIssue(BatchReadinessIssue{Field: gap.Field, Market: gap.Market, Regulation: gap.Regulation, Severity: gap.Severity, Message: gap.Message})
+		}
+		// The registered battery validators emit a Gap for every issue. Keep
+		// the legacy verdict authoritative for validators returning strings only.
+		if len(result.Gaps) == 0 {
+			for _, field := range result.Missing {
+				readiness.AddIssue(BatchReadinessIssue{Field: field, Severity: "ERROR", Message: field + " is required"})
+			}
+			for _, message := range result.Errors {
+				readiness.AddIssue(BatchReadinessIssue{Field: "compliance", Severity: "ERROR", Message: message})
+			}
+			for _, message := range result.Warnings {
+				readiness.AddIssue(BatchReadinessIssue{Field: "compliance", Severity: "WARNING", Message: message})
+			}
+		}
 	}
 
+	valid := len(missing) == 0 && len(errors) == 0
 	return ActivationComplianceResult{
-		Valid:    len(missing) == 0 && len(errors) == 0,
-		Missing:  missing,
-		Errors:   errors,
-		Warnings: warnings,
+		Valid:     valid,
+		Readiness: readiness,
+		Missing:   missing,
+		Errors:    errors,
+		Warnings:  warnings,
 	}
 }

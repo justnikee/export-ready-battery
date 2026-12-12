@@ -40,3 +40,17 @@ type BatteryModelRevision struct {
 	ReleasedAt     *time.Time         `json:"released_at"`
 	ReleasedBy     *uuid.UUID         `json:"released_by,omitempty"`
 }
+
+type BatteryModelRevisionLink struct {
+	ModelID        uuid.UUID `json:"model_id"`
+	ModelName      string    `json:"model_name"`
+	RevisionID     uuid.UUID `json:"revision_id"`
+	RevisionNumber int       `json:"revision_number"`
+}
+
+type BatteryModelRevisionBatch struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"batch_name"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+}

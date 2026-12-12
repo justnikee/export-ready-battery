@@ -17,6 +17,7 @@ import (
 	"github.com/anvayalabs/battery-api/internal/services"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // sanitizeBatchName removes unsafe characters from batch names used in filenames
@@ -77,9 +78,18 @@ func parseMarketRegionFilter(raw string) ([]string, error) {
 
 // CreateBatch handles POST /api/v1/batches with dual-mode validation
 func (h *Handler) CreateBatch(w http.ResponseWriter, r *http.Request) {
-	var req models.CreateBatchRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var body struct {
+		models.CreateBatchRequest
+		WizardDraft *repository.BatchWizardDraftRef `json:"wizard_draft"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		respondError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+
+	req := body.CreateBatchRequest
+	if body.WizardDraft != nil && (body.WizardDraft.ID == uuid.Nil || body.WizardDraft.Version <= 0) {
+		respondError(w, http.StatusBadRequest, "Invalid workspace draft reference")
 		return
 	}
 
@@ -125,14 +135,15 @@ func (h *Handler) CreateBatch(w http.ResponseWriter, r *http.Request) {
 		req.MarketRegion = models.MarketRegionGlobal
 	}
 
-	if err := validateBatchDocumentRefs(req.TenantID, req.DeclarationOfConformityPath, req.PLICertificateURL); err != nil {
-		respondError(w, http.StatusBadRequest, err.Error())
+	doc, pli, field, err := creationDocumentKeys(req)
+	if err != nil {
+		respondReadinessError(w, http.StatusBadRequest, services.BatchReadinessCreation, field, err.Error())
 		return
 	}
 
 	// Persist canonical keys, never a signed URL supplied by a client.
-	req.DeclarationOfConformityPath, _ = batchDocumentKey(req.TenantID, "doc", req.DeclarationOfConformityPath)
-	req.PLICertificateURL, _ = batchDocumentKey(req.TenantID, "pli", req.PLICertificateURL)
+	req.DeclarationOfConformityPath = doc
+	req.PLICertificateURL = pli
 
 	// ===== BATCH CREATION VALIDATION =====
 	// Run all business-rule validations through the shared validator.
@@ -144,15 +155,17 @@ func (h *Handler) CreateBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	validator := h.batchCreationValidator
-	if validator == nil {
-		validator = services.NewBatchCreationValidator(h.batchService, h.validationService, h.repo)
+	validationResult, err := h.assessBatchCreation(r.Context(), req, tenant)
+	if err != nil {
+		slog.Error("Failed to assess batch creation", "error", err)
+		respondError(w, http.StatusInternalServerError, "Could not assess batch creation")
+		return
 	}
-	validationResult := validator.Validate(r.Context(), req, tenant)
 	if !validationResult.Valid {
 		respondJSON(w, http.StatusUnprocessableEntity, map[string]interface{}{
-			"error":  "Validation failed",
-			"fields": validationResult.Errors,
+			"error":     "Validation failed",
+			"fields":    validationResult.Errors,
+			"readiness": validationResult.Readiness,
 		})
 		return
 	}
@@ -160,10 +173,16 @@ func (h *Handler) CreateBatch(w http.ResponseWriter, r *http.Request) {
 	// Create the batch
 	slog.Debug("CreateBatch", "tenant_id", req.TenantID, "batch_name", req.BatchName, "market_region", req.MarketRegion)
 
-	batch, err := h.repo.CreateBatch(r.Context(), batchCreateRecord(req))
+	record := batchCreateRecord(req)
+	record.WizardDraft = body.WizardDraft
+	batch, err := h.repo.CreateBatch(r.Context(), record)
 	if err != nil {
+		if errors.Is(err, repository.ErrBatchWizardDraftChanged) {
+			respondReadinessError(w, http.StatusConflict, services.BatchReadinessCreation, "wizard_draft.version", err.Error())
+			return
+		}
 		if errors.Is(err, repository.ErrReleasedRevisionRequired) {
-			respondError(w, http.StatusUnprocessableEntity, err.Error())
+			respondReadinessError(w, http.StatusUnprocessableEntity, services.BatchReadinessCreation, "model_revision_id", err.Error())
 			return
 		}
 		slog.Error("Failed to create batch", "error", err)
@@ -171,10 +190,14 @@ func (h *Handler) CreateBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respondJSON(w, http.StatusCreated, models.CreateBatchResponse{Batch: batch})
+	respondJSON(w, http.StatusCreated, struct {
+		models.CreateBatchResponse
+		Readiness services.BatchReadiness `json:"readiness"`
+	}{models.CreateBatchResponse{Batch: batch}, validationResult.Readiness})
 }
 
 func batchCreateRecord(req models.CreateBatchRequest) repository.CreateBatchRequest {
+	req.Specs.CertificationDeclarations = nil
 	// ===== SECURITY OVERRIDES =====
 	// These are server-side enforcement measures, not validation failures.
 	if req.MarketRegion == models.MarketRegionIndia && req.ProductType == models.ProductTypeBattery {
@@ -219,18 +242,21 @@ func batchCreateRecord(req models.CreateBatchRequest) repository.CreateBatchRequ
 	// Parse dates
 	var customsDate *time.Time
 	if req.CustomsDate != "" {
-		parsedDate, _ := time.Parse("2006-01-02", req.CustomsDate)
-		customsDate = &parsedDate
+		if parsedDate, err := time.Parse(time.DateOnly, req.CustomsDate); err == nil {
+			customsDate = &parsedDate
+		}
 	}
 	var manufacturingStart *time.Time
 	var manufacturingEnd *time.Time
 	if req.ManufacturingStartDate != "" {
-		parsedDate, _ := time.Parse("2006-01-02", req.ManufacturingStartDate)
-		manufacturingStart = &parsedDate
+		if parsedDate, err := time.Parse(time.DateOnly, req.ManufacturingStartDate); err == nil {
+			manufacturingStart = &parsedDate
+		}
 	}
 	if req.ManufacturingEndDate != "" {
-		parsedDate, _ := time.Parse("2006-01-02", req.ManufacturingEndDate)
-		manufacturingEnd = &parsedDate
+		if parsedDate, err := time.Parse(time.DateOnly, req.ManufacturingEndDate); err == nil {
+			manufacturingEnd = &parsedDate
+		}
 	}
 
 	// v2: Copy battery-specific top-level fields into Specs JSONB so the
@@ -276,7 +302,7 @@ func batchCreateRecord(req models.CreateBatchRequest) repository.CreateBatchRequ
 }
 
 // ValidateBatchCreation handles POST /api/v1/batches/validate
-// Runs all creation validations without touching the database.
+// Runs creation or prospective publication checks without writing batch data.
 func (h *Handler) ValidateBatchCreation(w http.ResponseWriter, r *http.Request) {
 	var req models.CreateBatchRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -294,14 +320,25 @@ func (h *Handler) ValidateBatchCreation(w http.ResponseWriter, r *http.Request) 
 
 	// SECURITY: Enforce JWT product_type matches request body product_type
 	jwtProductType := models.ProductType(middleware.GetProductType(r.Context()))
-	if req.ProductType != "" && models.ProductType(req.ProductType).IsValid() {
-		if models.ProductType(req.ProductType) != jwtProductType {
-			respondError(w, http.StatusForbidden, "product_type mismatch")
-			return
-		}
-	} else {
-		req.ProductType = jwtProductType
+	if req.ProductType != "" && !req.ProductType.IsValid() {
+		respondError(w, http.StatusBadRequest, "unknown or unsupported product_type")
+		return
 	}
+	if req.ProductType != "" && req.ProductType != jwtProductType {
+		respondError(w, http.StatusForbidden, "product_type mismatch")
+		return
+	}
+	req.ProductType = jwtProductType
+	if req.MarketRegion == "" {
+		req.MarketRegion = models.MarketRegionGlobal
+	}
+	doc, pli, field, err := creationDocumentKeys(req)
+	if err != nil {
+		respondReadinessError(w, http.StatusBadRequest, services.BatchReadinessCreation, field, err.Error())
+		return
+	}
+	req.DeclarationOfConformityPath = doc
+	req.PLICertificateURL = pli
 
 	// SECURITY: Enforce onboarding completion before batch validation
 	if !h.checkIfOnboardingCompleted(w, r) {
@@ -316,19 +353,31 @@ func (h *Handler) ValidateBatchCreation(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if r.URL.Query().Get("activation_preview") == "1" {
-		record := batchCreateRecord(req)
-		batch := models.Batch{ModelName: record.ModelName, ProductType: record.ProductType, MarketRegion: record.MarketRegion, Status: models.BatchStatusDraft, Specs: record.Specs, PLICompliant: record.PLICompliant, DomesticValueAdd: record.DomesticValueAdd, ManufacturingStartDate: record.ManufacturingStartDate, ManufacturingEndDate: record.ManufacturingEndDate, CarbonFootprintResult: record.CarbonFootprintResult, CEMarking: record.CEMarking, CarbonPerformanceClass: record.CarbonPerformanceClass, RemovableAndReplaceable: record.RemovableAndReplaceable, NotifiedBodyNumber: record.NotifiedBodyNumber, DeclarationOfConformityPath: record.DeclarationOfConformityPath, GTIN: record.GTIN}
-		w.Header().Set("Cache-Control", "private, no-store")
-		respondJSON(w, http.StatusOK, h.batchService.ValidateActivation(&batch, tenant))
+	w.Header().Set("Cache-Control", "private, no-store")
+	result, err := h.assessBatchCreation(r.Context(), req, tenant)
+	if err != nil {
+		slog.Error("Failed to assess batch creation", "error", err)
+		respondError(w, http.StatusInternalServerError, "Could not assess batch creation")
 		return
 	}
-	// Run validation
-	validator := h.batchCreationValidator
-	if validator == nil {
-		validator = services.NewBatchCreationValidator(h.batchService, h.validationService, h.repo)
+	if r.URL.Query().Get("activation_preview") == "1" {
+		record := batchCreateRecord(req)
+		batch := models.Batch{
+			TenantID: record.TenantID, ModelName: record.ModelName, ProductType: record.ProductType,
+			MarketRegion: record.MarketRegion, Status: models.BatchStatusDraft, Specs: record.Specs,
+			PLICompliant: record.PLICompliant, DomesticValueAdd: record.DomesticValueAdd,
+			ManufacturingStartDate: record.ManufacturingStartDate, ManufacturingEndDate: record.ManufacturingEndDate,
+			CarbonFootprintResult: record.CarbonFootprintResult, CEMarking: record.CEMarking,
+			CarbonPerformanceClass: record.CarbonPerformanceClass, RemovableAndReplaceable: record.RemovableAndReplaceable,
+			NotifiedBodyNumber: record.NotifiedBodyNumber, DeclarationOfConformityPath: record.DeclarationOfConformityPath,
+			GTIN: record.GTIN,
+		}
+		respondJSON(w, http.StatusOK, struct {
+			services.ActivationComplianceResult
+			CreationReadiness services.BatchReadiness `json:"creation_readiness"`
+		}{h.assessBatchPublication(&batch, tenant), result.Readiness})
+		return
 	}
-	result := validator.Validate(r.Context(), req, tenant)
 
 	if !result.Valid {
 		respondJSON(w, http.StatusUnprocessableEntity, result)
@@ -440,12 +489,26 @@ func (h *Handler) GetBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get passport count for this batch
-	count, _ := h.repo.CountPassportsByBatch(r.Context(), id)
+	if batch.ModelRevisionID != nil {
+		_, link, err := h.repo.GetBatteryModelRevision(r.Context(), tenantID, *batch.ModelRevisionID)
+		if err != nil {
+			slog.Error("Could not load the batch's linked model revision", "error", err)
+		} else {
+			batch.ModelRevision = &link
+		}
+	}
 
+	reviews, err := h.repo.ListBatchCertificateReviews(r.Context(), tenantID, id)
+	if err != nil {
+		slog.Warn("Could not load certificate review dates", "error", err)
+	}
+
+	count, _ := h.repo.CountPassportsByBatch(r.Context(), id)
+	w.Header().Set("Cache-Control", "private, no-store")
 	respondJSON(w, http.StatusOK, map[string]interface{}{
-		"batch":          batch,
-		"passport_count": count,
+		"batch":               batch,
+		"passport_count":      count,
+		"certificate_reviews": reviews,
 	})
 }
 
@@ -1012,6 +1075,7 @@ func (h *Handler) DuplicateBatch(w http.ResponseWriter, r *http.Request) {
 	newBatch, err := h.repo.CreateBatch(r.Context(), repository.CreateBatchRequest{
 		TenantID:                    originalBatch.TenantID,
 		BatchName:                   newBatchName,
+		ModelRevisionID:             originalBatch.ModelRevisionID,
 		ModelName:                   originalBatch.ModelName,
 		Specs:                       originalBatch.Specs,
 		MarketRegion:                originalBatch.MarketRegion,
@@ -1042,6 +1106,39 @@ func (h *Handler) DuplicateBatch(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// DeclareBatchCertification accepts explicit operator confirmation for AIS claims.
+func (h *Handler) DeclareBatchCertification(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := parseTenantID(r)
+	actor, actorErr := uuid.Parse(middleware.GetUserID(r.Context()))
+	if err != nil || actorErr != nil || actor == uuid.Nil {
+		respondError(w, http.StatusUnauthorized, "Workspace editor authentication required")
+		return
+	}
+	batchID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil || batchID == uuid.Nil {
+		respondError(w, http.StatusBadRequest, "Invalid batch ID")
+		return
+	}
+	var body struct {
+		Certification string `json:"certification"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil ||
+		(body.Certification != "AIS-156" && body.Certification != "AIS-038") {
+		respondError(w, http.StatusBadRequest, "Select a supported certification to declare")
+		return
+	}
+	err = h.repo.DeclareBatchCertification(r.Context(), tenantID, batchID, actor, body.Certification)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		respondError(w, http.StatusNotFound, "Draft batch unavailable")
+	case err != nil:
+		slog.Error("Could not save certification declaration", "error", err)
+		respondError(w, http.StatusInternalServerError, "Could not save certification declaration")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 // PatchBatch handles PATCH /api/v1/batches/{id}
 // Allows partial updates to a DRAFT batch (specs merge + metadata fields).
 // Returns 409 if the batch is not in DRAFT status.
@@ -1063,6 +1160,11 @@ func (h *Handler) PatchBatch(w http.ResponseWriter, r *http.Request) {
 	var req models.PatchBatchRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		respondError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+
+	if _, exists := req.Specs["certification_declarations"]; exists {
+		respondError(w, http.StatusBadRequest, "Use the certification declaration action")
 		return
 	}
 

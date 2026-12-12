@@ -813,6 +813,18 @@ func (m *MockRepository) GetRecentBatches(ctx context.Context, tenantID uuid.UUI
 	return args.Get(0).([]*models.BatchSummary), args.Error(1)
 }
 
+func (m *MockRepository) ListBatchCertificateReviews(ctx context.Context, tenantID, batchID uuid.UUID) ([]models.CertificateReview, error) {
+	args := m.Called(ctx, tenantID, batchID)
+	reviews, _ := args.Get(0).([]models.CertificateReview)
+	return reviews, args.Error(1)
+}
+
+func (m *MockRepository) CreateCertificateReviewAlerts(ctx context.Context, asOf time.Time, windowDays int) ([]*models.TenantAlert, error) {
+	args := m.Called(ctx, asOf, windowDays)
+	alerts, _ := args.Get(0).([]*models.TenantAlert)
+	return alerts, args.Error(1)
+}
+
 func (m *MockRepository) GetAnalyticsOverview(ctx context.Context, tenantID uuid.UUID, productType models.ProductType) (*models.AnalyticsOverview, error) {
 	args := m.Called(ctx, tenantID, productType)
 	if args.Get(0) == nil {
@@ -1104,6 +1116,11 @@ func (m *MockRepository) GetOrCreateManufacturerCode(ctx context.Context, tenant
 func (m *MockRepository) CreateTransaction(ctx context.Context, tx *models.Transaction) error {
 	args := m.Called(ctx, tx)
 	return args.Error(0)
+}
+
+func (m *MockRepository) ApplyPaymentGrant(ctx context.Context, grant PaymentGrant) (PaymentGrantResult, error) {
+	args := m.Called(ctx, grant)
+	return args.Get(0).(PaymentGrantResult), args.Error(1)
 }
 
 func (m *MockRepository) ListTransactions(ctx context.Context, tenantID uuid.UUID, limit int) ([]*models.Transaction, error) {
@@ -1833,8 +1850,8 @@ func (m *MockRepository) ListSuppliersByTenant(ctx context.Context, tenantID uui
 	return args.Get(0).([]models.Supplier), args.Error(1)
 }
 
-func (m *MockRepository) UpdateSupplierStatus(ctx context.Context, id uuid.UUID, status string) error {
-	args := m.Called(ctx, id, status)
+func (m *MockRepository) UpdateSupplierStatus(ctx context.Context, tenantID, id uuid.UUID, status string) error {
+	args := m.Called(ctx, tenantID, id, status)
 	return args.Error(0)
 }
 
@@ -1869,9 +1886,9 @@ func (m *MockRepository) ListTenantSupplierDocuments(ctx context.Context, tenant
 	return args.Get(0).([]models.SupplierDocument), args.Error(1)
 }
 
-func (m *MockRepository) UpdateSupplierDocumentStatus(ctx context.Context, id uuid.UUID, status, reviewerNotes string, reviewedBy uuid.UUID) error {
-	args := m.Called(ctx, id, status, reviewerNotes, reviewedBy)
-	return args.Error(0)
+func (m *MockRepository) ReviewSupplierDocument(ctx context.Context, tenantID, id, reviewerID uuid.UUID, status, notes string) (string, string, error) {
+	args := m.Called(ctx, tenantID, id, reviewerID, status, notes)
+	return args.String(0), args.String(1), args.Error(2)
 }
 
 // ============================================================================
@@ -2210,6 +2227,12 @@ func (m *MockRepository) AppendReleaseEvidence(ctx context.Context, tenantID uui
 	return m.Called(ctx, tenantID, evidence, expected).Error(0)
 }
 
+func (m *MockRepository) AppendReleaseEvidenceRevalidation(ctx context.Context, tenantID, batchID, revisionID uuid.UUID, review models.ReleaseEvidenceRevalidation) (models.ReleaseEvidenceRevalidation, error) {
+	args := m.Called(ctx, tenantID, batchID, revisionID, review)
+	item, _ := args.Get(0).(models.ReleaseEvidenceRevalidation)
+	return item, args.Error(1)
+}
+
 func (m *MockRepository) ListReleaseEvidence(ctx context.Context, tenantID, subjectID uuid.UUID, byPack bool, limit, offset int) ([]models.ReleaseEvidenceRevision, error) {
 	args := m.Called(ctx, tenantID, subjectID, byPack, limit, offset)
 	items, _ := args.Get(0).([]models.ReleaseEvidenceRevision)
@@ -2229,4 +2252,33 @@ func (m *MockRepository) ActivateBatchAtomic(ctx context.Context, batchID, tenan
 func (m *MockRepository) InsertPassportsAtomic(ctx context.Context, batchID, tenantID uuid.UUID, expectedStatus string, passports []*models.Passport, events []*models.PassportEvent, prepare PrepareIssuance) (int, error) {
 	args := m.Called(ctx, batchID, tenantID, expectedStatus, passports, events, prepare)
 	return args.Int(0), args.Error(1)
+}
+
+func (m *MockRepository) DeclareBatchCertification(ctx context.Context, tenantID, id, actor uuid.UUID, certification string) error {
+	return m.Called(ctx, tenantID, id, actor, certification).Error(0)
+}
+
+func (m *MockRepository) ListBatchWizardDrafts(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]BatchWizardDraft, error) {
+	args := m.Called(ctx, tenantID, limit, offset)
+	drafts, _ := args.Get(0).([]BatchWizardDraft)
+	return drafts, args.Error(1)
+}
+func (m *MockRepository) GetBatchWizardDraft(ctx context.Context, tenantID, id uuid.UUID) (BatchWizardDraft, error) {
+	args := m.Called(ctx, tenantID, id)
+	return args.Get(0).(BatchWizardDraft), args.Error(1)
+}
+func (m *MockRepository) SaveBatchWizardDraft(ctx context.Context, tenantID uuid.UUID, d BatchWizardDraft) (BatchWizardDraft, error) {
+	args := m.Called(ctx, tenantID, d)
+	return args.Get(0).(BatchWizardDraft), args.Error(1)
+}
+
+func (m *MockRepository) GetBatteryModelRevision(ctx context.Context, tenantID, revisionID uuid.UUID) (models.BatteryModelRevision, models.BatteryModelRevisionLink, error) {
+	args := m.Called(ctx, tenantID, revisionID)
+	return args.Get(0).(models.BatteryModelRevision), args.Get(1).(models.BatteryModelRevisionLink), args.Error(2)
+}
+
+func (m *MockRepository) ListBatteryModelRevisionBatches(ctx context.Context, tenantID, revisionID uuid.UUID, limit, offset int) ([]models.BatteryModelRevisionBatch, error) {
+	args := m.Called(ctx, tenantID, revisionID, limit, offset)
+	batches, _ := args.Get(0).([]models.BatteryModelRevisionBatch)
+	return batches, args.Error(1)
 }

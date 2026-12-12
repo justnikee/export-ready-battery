@@ -17,18 +17,18 @@ import (
 
 // Handler holds dependencies for HTTP handlers
 type Handler struct {
-	repo              repository.RepositoryInterface
-	csvService        *services.CSVService
-	qrService         *services.QRService
-	geoService        *services.GeoIPService
-	pdfService        *services.PDFService
-	razorpayService   *services.RazorpayService
-	validationService *services.ValidationService // India compliance validation
-	lifecycleService  *services.LifecycleService  // Passport lifecycle & audit
-	emailService         *services.EmailService         // Email service for invites
-	dataAccessService    *services.DataAccessService    // Data Access Tokens
-	regulatorAPIKey      string                         // Art 78 env bootstrap key (global; prefer DB keys)
-	regulatorKeyService  *services.RegulatorKeyService  // S-12 scoped regulator credentials + audit
+	repo                repository.RepositoryInterface
+	csvService          *services.CSVService
+	qrService           *services.QRService
+	geoService          *services.GeoIPService
+	pdfService          *services.PDFService
+	razorpayService     *services.RazorpayService
+	validationService   *services.ValidationService   // India compliance validation
+	lifecycleService    *services.LifecycleService    // Passport lifecycle & audit
+	emailService        *services.EmailService        // Email service for invites
+	dataAccessService   *services.DataAccessService   // Data Access Tokens
+	regulatorAPIKey     string                        // Art 78 env bootstrap key (global; prefer DB keys)
+	regulatorKeyService *services.RegulatorKeyService // S-12 scoped regulator credentials + audit
 
 	// Phase 3: pluggable engines
 	batchService           *services.BatchService           // Schema validation + compliance runner
@@ -221,17 +221,11 @@ func (h *Handler) checkIfOnboardingCompleted(w http.ResponseWriter, r *http.Requ
 		return false
 	}
 
-	if services.IsSubscriptionExpired(tenant.PlanStatus, tenant.SubscriptionExpiresAt) {
-		respondSubscriptionExpired(w)
-		return false
-	}
-
 	return true
 }
 
 // respondSubscriptionExpired writes the standard 402 for a lapsed subscription.
-// Shared by RequireOnboardingComplete (writes) and RequireFeature (Growth-feature
-// routes, including reads) so both gates return an identical error shape.
+// Used by RequireFeature. Purchased passport credits remain separate from plan expiry.
 func respondSubscriptionExpired(w http.ResponseWriter) {
 	respondJSON(w, http.StatusPaymentRequired, map[string]interface{}{
 		"error":       "subscription_expired",

@@ -1,9 +1,14 @@
+import type { BatchReadiness } from "@/lib/api/batches";
+
 /**
  * Maps backend field names from /batches/validate to frontend react-hook-form paths.
  * Backend uses snake_case and dotted paths; frontend uses camelCase.
  */
 export const backendFieldToFormPath: Record<string, string> = {
   batch_name: "batchName",
+  model_revision_id: "modelRevisionId",
+  declaration_of_conformity_path: "docUploadUrl",
+  pli_certificate_url: "uploadedFileUrl",
   model_name: "modelName",
   market_region: "marketRegion",
   manufacturing_start_date: "manufacturingStartDate",
@@ -52,7 +57,7 @@ export interface BatchCreationError {
   response?: {
     status?: number;
     statusText?: string;
-    data?: { error?: string; fields?: Array<{ field: string; message: string }> };
+    data?: { error?: string; fields?: Array<{ field: string; message: string }>; readiness?: BatchReadiness };
   };
 }
 
@@ -61,7 +66,7 @@ export function describeBatchCreationError(error: BatchCreationError): {
   message: string;
   fields: Array<{ field: string; message: string }>;
 } {
-  const fields = error.response?.data?.fields;
+  const fields = error.response?.data?.readiness?.issues.filter((issue) => issue.status === "blocking") ?? error.response?.data?.fields;
   if (Array.isArray(fields) && fields.length > 0) {
     const mapped = fields.map(({ field, message }) => ({
       field: mapBackendFieldToFormPath(field),

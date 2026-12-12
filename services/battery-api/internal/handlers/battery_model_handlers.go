@@ -23,6 +23,7 @@ func (h *Handler) RegisterBatteryModelRoutes(mux *http.ServeMux, read, write fun
 	mux.Handle("GET /api/v1/battery-models", read(http.HandlerFunc(h.listBatteryModels)))
 	mux.Handle("POST /api/v1/battery-models", write(http.HandlerFunc(h.createBatteryModel)))
 	mux.Handle("GET /api/v1/battery-models/{modelID}", read(http.HandlerFunc(h.getBatteryModel)))
+	mux.Handle("GET /api/v1/battery-models/{modelID}/revisions/{revisionID}", read(http.HandlerFunc(h.getBatteryModelRevision)))
 	mux.Handle("POST /api/v1/battery-models/{modelID}/revisions", write(http.HandlerFunc(h.createBatteryModelDraft)))
 	mux.Handle("PUT /api/v1/battery-models/{modelID}/revisions/{revisionID}", write(http.HandlerFunc(h.updateBatteryModelDraft)))
 	mux.Handle("POST /api/v1/battery-models/{modelID}/revisions/{revisionID}/release", write(http.HandlerFunc(h.releaseBatteryModelDraft)))
@@ -93,6 +94,36 @@ func (h *Handler) getBatteryModel(w http.ResponseWriter, r *http.Request) {
 	}
 	pages := (total + limit - 1) / limit
 	respondJSON(w, http.StatusOK, map[string]any{"model": model, "revisions": revisions, "total": total, "page": page, "limit": limit, "total_pages": pages, "has_more": page < pages})
+}
+
+func (h *Handler) getBatteryModelRevision(w http.ResponseWriter, r *http.Request) {
+	scope, ok := modelScope(w, r)
+	if !ok {
+		return
+	}
+	revision, _, err := h.repo.GetBatteryModelRevision(r.Context(), scope.tenantID, scope.revisionID)
+	if err != nil {
+		respondBatteryModelError(w, err)
+		return
+	}
+	if revision.ModelID != scope.modelID {
+		respondBatteryModelError(w, pgx.ErrNoRows)
+		return
+	}
+	page, limit, offset := modelPage(r)
+	batches, err := h.repo.ListBatteryModelRevisionBatches(r.Context(), scope.tenantID, scope.revisionID, limit+1, offset)
+	if err != nil {
+		respondBatteryModelError(w, err)
+		return
+	}
+	hasMore := len(batches) > limit
+	if hasMore {
+		batches = batches[:limit]
+	}
+	if batches == nil {
+		batches = []models.BatteryModelRevisionBatch{}
+	}
+	respondJSON(w, http.StatusOK, map[string]any{"revision": revision, "batches": batches, "page": page, "has_more": hasMore})
 }
 
 func (h *Handler) createBatteryModel(w http.ResponseWriter, r *http.Request) {

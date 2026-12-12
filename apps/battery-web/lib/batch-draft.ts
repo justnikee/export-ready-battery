@@ -88,10 +88,14 @@ export function loadDraftSlot(tenantId: string, id: string): DraftSlot | null {
  * Delete a single draft slot (e.g. after submit, or explicit discard).
  */
 export function deleteDraftSlot(tenantId: string, id: string): void {
+  if (pendingSave?.tenantId === tenantId && pendingSave.id === id) {
+    clearTimeout(pendingSave.timer);
+    pendingSave = null;
+  }
   writeSlots(tenantId, readSlots(tenantId).filter((s) => s.id !== id));
 }
 
-let saveTimeout: ReturnType<typeof setTimeout> | null = null;
+let pendingSave: { tenantId: string; id: string; timer: ReturnType<typeof setTimeout> } | null = null;
 
 /**
  * Schedule a debounced save for one draft slot. Call this on every form
@@ -105,11 +109,14 @@ export function scheduleDraftSave(
   step: number,
   onSaved?: () => void
 ): void {
-  if (saveTimeout) {
-    clearTimeout(saveTimeout);
-  }
-  saveTimeout = setTimeout(() => {
-    saveDraftSlot(tenantId, id, data, step);
-    onSaved?.();
-  }, DEBOUNCE_MS);
+  if (pendingSave) clearTimeout(pendingSave.timer);
+  pendingSave = {
+    tenantId,
+    id,
+    timer: setTimeout(() => {
+      pendingSave = null;
+      saveDraftSlot(tenantId, id, data, step);
+      onSaved?.();
+    }, DEBOUNCE_MS),
+  };
 }

@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/anvayalabs/battery-api/internal/ai"
 	"github.com/anvayalabs/battery-api/internal/app"
 	"github.com/anvayalabs/battery-api/internal/compliance"
 	battery "github.com/anvayalabs/battery-api/internal/compliance/battery"
@@ -22,13 +23,14 @@ import (
 	"github.com/anvayalabs/battery-api/internal/logger"
 	"github.com/anvayalabs/battery-api/internal/middleware"
 	"github.com/anvayalabs/battery-api/internal/models"
-	"github.com/anvayalabs/battery-api/internal/ai"
 	"github.com/anvayalabs/battery-api/internal/repository"
 	"github.com/anvayalabs/battery-api/internal/schema"
 	schemaSeeds "github.com/anvayalabs/battery-api/internal/schema/seeds"
 	"github.com/anvayalabs/battery-api/internal/services"
 	"github.com/google/uuid"
 )
+
+var buildRevision = "development"
 
 func main() {
 	deps, err := app.Bootstrap("api-server")
@@ -63,8 +65,8 @@ func main() {
 	// Start background anchor upgrade ticker (every 30 minutes)
 	jobs.StartAnchorUpgradeTicker(repo, 30*time.Minute)
 
-	// Start Tally ERP live sync ticker (every 5 minutes)
-	tally.StartSyncTicker(repo, 5*time.Minute)
+	// Start the Tally ERP live sync ticker only when the deployment enables it.
+	tally.StartSyncTicker(repo, 5*time.Minute, cfg.TallyLiveSyncEnabled)
 
 	// Initialize alert service (shared across handlers and background jobs)
 	alertService := services.NewAlertService(repo, authEmailService)
@@ -263,6 +265,7 @@ func main() {
 
 		response := map[string]interface{}{
 			"status":    "healthy",
+			"revision":  buildRevision,
 			"database":  "connected",
 			"timestamp": time.Now().UTC().Format(time.RFC3339),
 		}
@@ -270,11 +273,11 @@ func main() {
 		// P-01: expose pool sizing + live utilization for ops (not secrets).
 		if st := database.PoolStats(); st != nil {
 			response["db_pool"] = map[string]interface{}{
-				"max_conns":       database.PoolConfig.MaxConns,
-				"min_conns":       database.PoolConfig.MinConns,
-				"total_conns":     st.TotalConns(),
-				"acquired_conns":  st.AcquiredConns(),
-				"idle_conns":      st.IdleConns(),
+				"max_conns":        database.PoolConfig.MaxConns,
+				"min_conns":        database.PoolConfig.MinConns,
+				"total_conns":      st.TotalConns(),
+				"acquired_conns":   st.AcquiredConns(),
+				"idle_conns":       st.IdleConns(),
 				"max_idle_destroy": st.MaxIdleDestroyCount(),
 			}
 		}
@@ -400,29 +403,33 @@ func main() {
 	h.RegisterTraceabilityRoutes(mux, protectWorkspaceRead)
 	h.RegisterReleaseEvidenceRoutes(mux, protectWorkspaceRead, protectWorkspaceWrite)
 
-	mux.Handle("POST /api/v1/batches", protectWriteOnboard(http.HandlerFunc(h.CreateBatch)))
-	mux.Handle("POST /api/v1/batches/validate", protectWriteOnboard(http.HandlerFunc(h.ValidateBatchCreation)))
+	mux.Handle("POST /api/v1/batches", protectWorkspaceWrite(http.HandlerFunc(h.CreateBatch)))
+	wizardDrafts := protectWorkspaceRead(middleware.RequireWrite(http.HandlerFunc(h.BatchWizardDrafts)))
+	mux.Handle("GET /api/v1/batch-wizard-drafts", wizardDrafts)
+	mux.Handle("GET /api/v1/batch-wizard-drafts/{id}", wizardDrafts)
+	mux.Handle("PUT /api/v1/batch-wizard-drafts/{id}", wizardDrafts)
+	mux.Handle("POST /api/v1/batches/validate", protectWorkspaceWrite(http.HandlerFunc(h.ValidateBatchCreation)))
 	mux.Handle("GET /api/v1/batches", authMiddleware.Protect(http.HandlerFunc(h.ListBatches)))
-	mux.Handle("GET /api/v1/batches/{id}", authMiddleware.Protect(http.HandlerFunc(h.GetBatch)))
-	mux.Handle("GET /api/v1/batches/{id}/document-url", authMiddleware.Protect(http.HandlerFunc(h.GetBatchDocumentURL)))
-	mux.Handle("POST /api/v1/batches/bulk-import", protectWriteOnboard(http.HandlerFunc(h.BulkImportBatches)))
-	mux.Handle("POST /api/v1/batches/{id}/upload", protectWriteOnboard(http.HandlerFunc(h.UploadCSV)))
-	mux.Handle("POST /api/v1/batches/{id}/validate", protectWriteOnboard(http.HandlerFunc(h.ValidateCSV)))
-	mux.Handle("POST /api/v1/batches/{id}/auto-generate", protectWriteOnboard(http.HandlerFunc(h.AutoGeneratePassports)))
-	mux.Handle("GET /api/v1/batches/{id}/download", authMiddleware.Protect(http.HandlerFunc(h.DownloadQRCodes)))
-	mux.Handle("GET /api/v1/batches/{id}/labels", authMiddleware.Protect(http.HandlerFunc(h.DownloadLabels)))
-	mux.Handle("GET /api/v1/batches/{id}/export", authMiddleware.Protect(http.HandlerFunc(h.ExportBatchCSV)))
-	mux.Handle("GET /api/v1/batches/{id}/audit-export", authMiddleware.Protect(http.HandlerFunc(h.ExportBatchAuditCSV)))
-	mux.Handle("GET /api/v1/batches/{id}/compliance-declaration", authMiddleware.Protect(http.HandlerFunc(h.DownloadComplianceDeclaration)))
-	mux.Handle("GET /api/v1/batches/{id}/compliance-report", authMiddleware.Protect(http.HandlerFunc(h.DownloadComplianceReport)))
-	mux.Handle("GET /api/v1/batches/{id}/compliance", authMiddleware.Protect(http.HandlerFunc(h.GetBatchCompliance)))
+	mux.Handle("GET /api/v1/batches/{id}", protectWorkspaceRead(http.HandlerFunc(h.GetBatch)))
+	mux.Handle("GET /api/v1/batches/{id}/document-url", protectWorkspaceRead(http.HandlerFunc(h.GetBatchDocumentURL)))
+	mux.Handle("POST /api/v1/batches/bulk-import", protectWorkspaceWrite(http.HandlerFunc(h.BulkImportBatches)))
+	mux.Handle("POST /api/v1/batches/{id}/upload", protectWorkspaceWrite(http.HandlerFunc(h.UploadCSV)))
+	mux.Handle("POST /api/v1/batches/{id}/validate", protectWorkspaceWrite(http.HandlerFunc(h.ValidateCSV)))
+	mux.Handle("POST /api/v1/batches/{id}/auto-generate", protectWorkspaceWrite(http.HandlerFunc(h.AutoGeneratePassports)))
+	mux.Handle("GET /api/v1/batches/{id}/download", protectWorkspaceRead(http.HandlerFunc(h.DownloadQRCodes)))
+	mux.Handle("GET /api/v1/batches/{id}/labels", protectWorkspaceRead(http.HandlerFunc(h.DownloadLabels)))
+	mux.Handle("GET /api/v1/batches/{id}/export", protectWorkspaceRead(http.HandlerFunc(h.ExportBatchCSV)))
+	mux.Handle("GET /api/v1/batches/{id}/audit-export", protectWorkspaceRead(http.HandlerFunc(h.ExportBatchAuditCSV)))
+	mux.Handle("GET /api/v1/batches/{id}/compliance-declaration", protectWorkspaceRead(http.HandlerFunc(h.DownloadComplianceDeclaration)))
+	mux.Handle("GET /api/v1/batches/{id}/compliance-report", protectWorkspaceRead(http.HandlerFunc(h.DownloadComplianceReport)))
+	mux.Handle("GET /api/v1/batches/{id}/compliance", protectWorkspaceRead(http.HandlerFunc(h.GetBatchCompliance)))
 	mux.Handle("GET /api/v1/batches/{id}/eu-attribute-score", feat(services.FeatureEUCompliance, http.HandlerFunc(h.GetBatchEUAttributeScore)))
-	mux.Handle("GET /api/v1/batches/{id}/due-diligence-report", authMiddleware.Protect(http.HandlerFunc(h.DownloadDueDiligenceReport)))
-	mux.Handle("GET /api/v1/batches/{id}/dva-report", authMiddleware.Protect(http.HandlerFunc(h.DownloadDVACalculationReport)))
-	mux.Handle("GET /api/v1/batches/{id}/passports", authMiddleware.Protect(http.HandlerFunc(h.GetBatchPassports)))
-	mux.Handle("DELETE /api/v1/batches/{id}", protectWriteOnboard(http.HandlerFunc(h.DeleteBatch)))
-	mux.Handle("POST /api/v1/batches/{id}/archive", protectWriteOnboard(http.HandlerFunc(h.ArchiveBatch)))
-	mux.Handle("DELETE /api/v1/batches/{id}/draft", protectWriteOnboard(http.HandlerFunc(h.DeleteDraftBatch)))
+	mux.Handle("GET /api/v1/batches/{id}/due-diligence-report", protectWorkspaceRead(http.HandlerFunc(h.DownloadDueDiligenceReport)))
+	mux.Handle("GET /api/v1/batches/{id}/dva-report", protectWorkspaceRead(http.HandlerFunc(h.DownloadDVACalculationReport)))
+	mux.Handle("GET /api/v1/batches/{id}/passports", protectWorkspaceRead(http.HandlerFunc(h.GetBatchPassports)))
+	mux.Handle("DELETE /api/v1/batches/{id}", protectWorkspaceWrite(http.HandlerFunc(h.DeleteBatch)))
+	mux.Handle("POST /api/v1/batches/{id}/archive", protectWorkspaceWrite(http.HandlerFunc(h.ArchiveBatch)))
+	mux.Handle("DELETE /api/v1/batches/{id}/draft", protectWorkspaceWrite(http.HandlerFunc(h.DeleteDraftBatch)))
 
 	// ============================================
 	// COMPONENT / BOM ROUTES (Protected)
@@ -452,10 +459,10 @@ func main() {
 	// Tenant-scoped management
 	mux.Handle("POST /api/v1/suppliers/invitations", featWriteOnboard(services.FeatureDueDiligence, http.HandlerFunc(h.InviteSupplier)))
 	mux.Handle("GET /api/v1/suppliers", feat(services.FeatureDueDiligence, http.HandlerFunc(h.ListSuppliers)))
-	mux.Handle("PUT /api/v1/suppliers/{id}/status", featWriteOnboard(services.FeatureDueDiligence, http.HandlerFunc(h.UpdateSupplierStatus)))
+	mux.Handle("PUT /api/v1/suppliers/{id}/status", protectWorkspaceWrite(h.RequireFeature(services.FeatureDueDiligence)(http.HandlerFunc(h.UpdateSupplierStatus))))
 	mux.Handle("GET /api/v1/supplier-documents", protectWorkspaceRead(http.HandlerFunc(h.ListTenantSupplierDocuments)))
 	mux.Handle("POST /api/v1/supplier-documents/{id}/download", protectWorkspaceRead(http.HandlerFunc(h.DownloadTenantSupplierDocument)))
-	mux.Handle("PUT /api/v1/supplier-documents/{id}/status", protectWriteOnboard(http.HandlerFunc(h.ReviewSupplierDocument)))
+	mux.Handle("PUT /api/v1/supplier-documents/{id}/status", protectWorkspaceWrite(http.HandlerFunc(h.ReviewSupplierDocument)))
 	// Supplier auth (rate-limited like other auth endpoints)
 	mux.Handle("POST /api/v1/suppliers/accept", authRateLimiter.Limit(http.HandlerFunc(h.AcceptSupplierInvitation)))
 	mux.Handle("POST /api/v1/supplier/login", authRateLimiter.Limit(http.HandlerFunc(h.SupplierLogin)))
@@ -486,15 +493,15 @@ func main() {
 	// ============================================
 	// REGISTRY VERIFICATION ROUTES (Protected)
 	// ============================================
-	mux.Handle("POST /api/v1/batches/{id}/verify-registry", protectWriteOnboard(http.HandlerFunc(h.VerifyBatchRegistry)))
-	mux.Handle("GET /api/v1/batches/{id}/verifications", authMiddleware.Protect(http.HandlerFunc(h.GetBatchRegistryVerifications)))
+	mux.Handle("POST /api/v1/batches/{id}/verify-registry", protectWorkspaceWrite(http.HandlerFunc(h.VerifyBatchRegistry)))
+	mux.Handle("GET /api/v1/batches/{id}/verifications", protectWorkspaceRead(http.HandlerFunc(h.GetBatchRegistryVerifications)))
 	mux.Handle("POST /api/v1/batches/{id}/auto-verify", protectWriteOnboard(http.HandlerFunc(h.AutoVerifyBatchRegistry)))
 
 	// ============================================
 	// CERTIFICATE BLOCKCHAIN ANCHORS (Protected)
 	// ============================================
-	mux.Handle("POST /api/v1/batches/{id}/anchors", protectWriteOnboard(http.HandlerFunc(h.CreateCertificateAnchor)))
-	mux.Handle("GET /api/v1/batches/{id}/anchors", authMiddleware.Protect(http.HandlerFunc(h.GetCertificateAnchors)))
+	mux.Handle("POST /api/v1/batches/{id}/anchors", protectWorkspaceWrite(http.HandlerFunc(h.CreateCertificateAnchor)))
+	mux.Handle("GET /api/v1/batches/{id}/anchors", protectWorkspaceRead(http.HandlerFunc(h.GetCertificateAnchors)))
 	mux.Handle("GET /api/v1/anchors", authMiddleware.Protect(http.HandlerFunc(h.GetTenantCertificateAnchors)))
 	// Global OTS upgrade job — platform admin only (S-03). Background ticker still runs in-process.
 	mux.Handle("POST /api/v1/jobs/upgrade-anchors", adminKeyAuth.Protect(http.HandlerFunc(h.UpgradeCertificateAnchors)))
@@ -528,7 +535,7 @@ func main() {
 	mux.Handle("POST /api/v1/passports/bulk/transition", protectWriteOnboard(http.HandlerFunc(lifecycleHandler.BulkTransitionPassports)))
 	mux.Handle("GET /api/v1/passports/bulk/allowed-actions", authMiddleware.Protect(http.HandlerFunc(lifecycleHandler.GetBulkAllowedActions)))
 	mux.Handle("GET /api/v1/passports", authMiddleware.Protect(http.HandlerFunc(h.ListPassports)))
-	mux.Handle("GET /api/v1/passports/resolve", authMiddleware.Protect(http.HandlerFunc(h.ResolvePassport)))
+	mux.Handle("GET /api/v1/passports/resolve", protectWorkspaceRead(http.HandlerFunc(h.ResolvePassport)))
 
 	// ============================================
 	// FLEET HEALTH ROUTES (Protected)
@@ -542,7 +549,7 @@ func main() {
 	// ============================================
 	// PASSPORT LIFECYCLE ROUTES (Protected)
 	// ============================================
-	mux.Handle("POST /api/v1/passports/{uuid}/transition", protectWriteOnboard(http.HandlerFunc(lifecycleHandler.TransitionPassport)))
+	mux.Handle("POST /api/v1/passports/{uuid}/transition", protectWorkspaceWrite(http.HandlerFunc(lifecycleHandler.TransitionPassport)))
 	mux.Handle("POST /api/v1/passports/{uuid}/undo-transition", protectWriteOnboard(http.HandlerFunc(lifecycleHandler.UndoTransition)))
 	mux.Handle("GET /api/v1/passports/{uuid}/transitions", authMiddleware.Protect(http.HandlerFunc(lifecycleHandler.GetAllowedActions)))
 	mux.Handle("GET /api/v1/passports/{uuid}/events", authMiddleware.Protect(http.HandlerFunc(lifecycleHandler.GetPassportEvents)))
@@ -594,11 +601,11 @@ func main() {
 	// ============================================
 	// TEAM MANAGEMENT ROUTES (Protected)
 	// ============================================
-	mux.Handle("GET /api/v1/team", authMiddleware.Protect(http.HandlerFunc(h.ListTeamMembers)))
-	mux.Handle("POST /api/v1/team/invite", protectWriteOnboard(http.HandlerFunc(h.InviteUser)))
+	mux.Handle("GET /api/v1/team", protectWorkspaceRead(http.HandlerFunc(h.ListTeamMembers)))
+	mux.Handle("POST /api/v1/team/invite", protectWorkspaceWrite(http.HandlerFunc(h.InviteUser)))
 	// RBAC: only owners can remove members or change roles
-	mux.Handle("DELETE /api/v1/team/{id}", protectWriteOnboard(middleware.RequireRole("OWNER")(http.HandlerFunc(h.RemoveTeamMember))))
-	mux.Handle("PUT /api/v1/team/{id}/role", protectWriteOnboard(middleware.RequireRole("OWNER")(http.HandlerFunc(h.UpdateTeamMemberRole))))
+	mux.Handle("DELETE /api/v1/team/{id}", protectWorkspaceWrite(middleware.RequireRole("OWNER")(http.HandlerFunc(h.RemoveTeamMember))))
+	mux.Handle("PUT /api/v1/team/{id}/role", protectWorkspaceWrite(middleware.RequireRole("OWNER")(http.HandlerFunc(h.UpdateTeamMemberRole))))
 	mux.HandleFunc("POST /api/v1/team/accept", h.AcceptInvite) // Public for invite links
 
 	// ============================================
@@ -628,21 +635,22 @@ func main() {
 	// ============================================
 	// BILLING ROUTES (Protected)
 	// ============================================
-	mux.Handle("GET /api/v1/billing/balance", authMiddleware.Protect(http.HandlerFunc(h.GetBalance)))
-	mux.Handle("GET /api/v1/billing/transactions", authMiddleware.Protect(http.HandlerFunc(h.GetTransactions)))
-	mux.Handle("POST /api/v1/batches/{id}/activate", protectWriteOnboard(http.HandlerFunc(h.ActivateBatch)))
-	mux.Handle("PATCH /api/v1/batches/{id}", protectWriteOnboard(http.HandlerFunc(h.PatchBatch)))
-	mux.Handle("POST /api/v1/batches/{id}/carbon", protectWriteOnboard(http.HandlerFunc(h.SaveCarbonFootprint)))
-	mux.Handle("POST /api/v1/batches/{id}/duplicate", protectWriteOnboard(http.HandlerFunc(h.DuplicateBatch)))
+	mux.Handle("GET /api/v1/billing/balance", protectWorkspaceRead(http.HandlerFunc(h.GetBalance)))
+	mux.Handle("GET /api/v1/billing/transactions", protectWorkspaceRead(http.HandlerFunc(h.GetTransactions)))
+	mux.Handle("POST /api/v1/batches/{id}/activate", protectWorkspaceWrite(http.HandlerFunc(h.ActivateBatch)))
+	mux.Handle("POST /api/v1/batches/{id}/certification-declarations", protectWorkspaceWrite(http.HandlerFunc(h.DeclareBatchCertification)))
+	mux.Handle("PATCH /api/v1/batches/{id}", protectWorkspaceWrite(http.HandlerFunc(h.PatchBatch)))
+	mux.Handle("POST /api/v1/batches/{id}/carbon", protectWorkspaceWrite(http.HandlerFunc(h.SaveCarbonFootprint)))
+	mux.Handle("POST /api/v1/batches/{id}/duplicate", protectWorkspaceWrite(http.HandlerFunc(h.DuplicateBatch)))
 	// Quota credits are minted only via Razorpay verify + webhook (ADR 029).
 	// Do not reintroduce POST /billing/top-up on tenant JWT.
 
 	// Razorpay Payment Gateway
 	mux.Handle("GET /api/v1/billing/packages", authMiddleware.Protect(http.HandlerFunc(h.GetPackages)))
-	mux.Handle("POST /api/v1/billing/razorpay/order", protectWriteOnboard(http.HandlerFunc(h.CreateRazorpayOrder)))
-	mux.Handle("POST /api/v1/billing/razorpay/verify", protectWriteOnboard(http.HandlerFunc(h.VerifyRazorpayPayment)))
+	mux.Handle("POST /api/v1/billing/razorpay/order", protectWorkspaceWrite(http.HandlerFunc(h.CreateRazorpayOrder)))
+	mux.Handle("POST /api/v1/billing/razorpay/verify", protectWorkspaceWrite(http.HandlerFunc(h.VerifyRazorpayPayment)))
 	// Invoice download is read-only (VIEWER allowed); still requires onboarding.
-	mux.Handle("GET /api/v1/billing/invoices/{payment_id}/download", authMiddleware.Protect(h.RequireOnboardingComplete(http.HandlerFunc(h.DownloadInvoice))))
+	mux.Handle("GET /api/v1/billing/invoices/{payment_id}/download", protectWorkspaceRead(h.RequireOnboardingComplete(http.HandlerFunc(h.DownloadInvoice))))
 
 	// ============================================
 	// CARBON CALCULATOR ROUTES (Protected)
@@ -748,7 +756,7 @@ func main() {
 	// DOCUMENT UPLOAD ROUTES (Protected)
 	// ============================================
 	mux.Handle("POST /api/v1/settings/upload-document", protectWrite(http.HandlerFunc(h.UploadDocument)))
-	mux.Handle("GET /api/v1/settings/documents/{type}", authMiddleware.Protect(http.HandlerFunc(h.ViewDocument)))
+	mux.Handle("GET /api/v1/settings/documents/{type}", protectWorkspaceRead(http.HandlerFunc(h.ViewDocument)))
 	mux.Handle("POST /api/v1/settings/upload-logo", protectWrite(http.HandlerFunc(h.UploadLogo)))
 	// Pre-batch wizard uploads (PLI CA cert / DoC). Canonical path only in DB.
 	mux.Handle("POST /api/v1/uploads/compliance-doc", protectWriteOnboard(http.HandlerFunc(h.UploadStagingComplianceDoc)))
@@ -853,7 +861,7 @@ func main() {
 
 	// Tally ERP integration
 	tallyHandler := tally.NewHandler(repo)
-	tallySyncHandler := tally.NewSyncHandler(repo)
+	tallySyncHandler := tally.NewSyncHandler(repo, cfg.TallyLiveSyncEnabled)
 	mux.Handle("POST /api/v1/integrations/tally/import", featWrite(services.FeatureDeveloper, http.HandlerFunc(tallyHandler.Import)))
 	mux.Handle("GET /api/v1/integrations/tally/history", feat(services.FeatureDeveloper, http.HandlerFunc(tallyHandler.History)))
 	mux.Handle("GET /api/v1/integrations/tally/sync-config", feat(services.FeatureDeveloper, http.HandlerFunc(tallySyncHandler.GetConfig)))
@@ -867,9 +875,7 @@ func main() {
 	// REGULATORY INTELLIGENCE (Phase E)
 	// ============================================
 	mux.Handle("GET /api/v1/regulatory/sources", feat(services.FeatureRegulatory, http.HandlerFunc(h.ListRegulatorySources)))
-	mux.Handle("POST /api/v1/regulatory/sources", feat(services.FeatureRegulatory, middleware.RequireRole("OWNER", "ADMIN")(http.HandlerFunc(h.CreateRegulatorySource))))
-	mux.Handle("PUT /api/v1/regulatory/sources/{id}", feat(services.FeatureRegulatory, middleware.RequireRole("OWNER", "ADMIN")(http.HandlerFunc(h.UpdateRegulatorySource))))
-	mux.Handle("POST /api/v1/regulatory/sources/{id}/fetch", feat(services.FeatureRegulatory, middleware.RequireRole("OWNER", "ADMIN")(http.HandlerFunc(h.ForceFetchRegulatorySource))))
+	registerRegulatorySourceManagement(mux, adminKeyAuth, h)
 	mux.Handle("GET /api/v1/regulatory/items", feat(services.FeatureRegulatory, http.HandlerFunc(h.ListRegulatoryItems)))
 	mux.Handle("GET /api/v1/regulatory/alerts", feat(services.FeatureRegulatory, http.HandlerFunc(h.GetRegulatoryAlerts)))
 	mux.Handle("GET /api/v1/regulatory/alerts/unread-count", feat(services.FeatureRegulatory, http.HandlerFunc(h.GetRegulatoryAlertUnreadCount)))
@@ -920,7 +926,11 @@ func main() {
 					slog.Info("Export worker shutting down")
 					return
 				case <-ticker.C:
-					jobs, err := exportJobService.GetPendingJobs(workerCtx, maxConcurrent)
+					available := maxConcurrent - len(semaphore)
+					if available == 0 {
+						continue
+					}
+					jobs, err := exportJobService.ClaimExportJobs(workerCtx, available)
 					if err != nil {
 						slog.Error("Worker failed to get pending jobs", "error", err)
 						continue
@@ -976,6 +986,13 @@ func main() {
 
 	deps.Close()
 	slog.Info("Server exited gracefully")
+}
+
+// registerRegulatorySourceManagement protects writes to the shared source catalog.
+func registerRegulatorySourceManagement(mux *http.ServeMux, auth *middleware.AdminAPIKey, h *handlers.Handler) {
+	mux.Handle("POST /api/v1/regulatory/sources", auth.Protect(http.HandlerFunc(h.CreateRegulatorySource)))
+	mux.Handle("PUT /api/v1/regulatory/sources/{id}", auth.Protect(http.HandlerFunc(h.UpdateRegulatorySource)))
+	mux.Handle("POST /api/v1/regulatory/sources/{id}/fetch", auth.Protect(http.HandlerFunc(h.ForceFetchRegulatorySource)))
 }
 
 // corsMiddleware adds CORS headers for Next.js frontend

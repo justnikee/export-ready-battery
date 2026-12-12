@@ -29,7 +29,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: services/battery-api/go.mod
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -43,6 +43,13 @@ jobs:
               (cd "$svc" && go build ./...)
             fi
           done
+
+      - name: Require PostgreSQL integration test binaries
+        run: |
+          pg_bin="$(pg_config --bindir)"
+          test -x "$pg_bin/initdb"
+          test -x "$pg_bin/pg_ctl"
+          echo "$pg_bin" >> "$GITHUB_PATH"
 
       - name: Run tests
         run: |
@@ -65,9 +72,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: services/battery-api/go.mod
       - name: Run battery-api migrations
-        run: cd services/battery-api && go run ./cmd/migration_runner up
+        run: |
+          cd services/battery-api
+          go run ./cmd/migration_runner up
+          go run ./cmd/migration_runner version
         env:
           DATABASE_URL: ${{ secrets.BATTERY_DATABASE_URL }}
 
@@ -84,13 +94,13 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: services/battery-api/go.mod
 
       - name: Build Linux AMD64 Binaries
         run: |
           cd services/battery-api
           GOOS=linux GOARCH=amd64 go build -o migrate ./cmd/migration_runner/main.go
-          GOOS=linux GOARCH=amd64 go build -o battery-api ./cmd/server/main.go
+          GOOS=linux GOARCH=amd64 go build -ldflags "-X main.buildRevision=$GITHUB_SHA" -o battery-api ./cmd/server/main.go
 
       - name: Copy binaries, templates and migrations to Oracle VM via SCP
         uses: appleboy/scp-action@v0.1.7
@@ -118,7 +128,6 @@ jobs:
             Type=simple
             User=ubuntu
             WorkingDirectory=/home/ubuntu/app
-            ExecStartPre=-/home/ubuntu/app/migrate up
             ExecStart=/home/ubuntu/app/battery-api
             Restart=always
             RestartSec=5s
@@ -130,3 +139,13 @@ jobs:
             sudo systemctl daemon-reload
             sudo systemctl restart battery-api
             sudo systemctl status battery-api --no-pager
+            health="$(curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 2 \
+              --max-time 5 http://localhost:8080/health)" || exit 1
+            printf '%s\n' "$health" | python3 -c '
+            import json
+            import sys
+
+            health = json.load(sys.stdin)
+            if health.get("status") != "healthy" or health.get("database") != "connected" or health.get("revision") != sys.argv[1]:
+                sys.exit("Battery API health or revision check failed")
+            ' '${{ github.sha }}'

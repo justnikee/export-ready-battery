@@ -7,7 +7,9 @@ import { CreateBatchWizard } from "@/components/batches/create-batch-wizard";
 import { TemplatesDialog } from "@/components/batches/templates-dialog";
 import { BulkImportDialog } from "@/components/batches/bulk-import-dialog";
 import api from "@/lib/api";
-import { duplicateBatch } from "@/lib/api/batches";
+import { duplicateBatch, listWorkspaceBatchDrafts } from "@/lib/api/batches";
+import { useQuery } from "@tanstack/react-query";
+import { queryKeys } from "@/hooks/use-queries";
 import { toApiError, getApiErrorMessage } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -85,6 +87,18 @@ export default function BatchesPage() {
   const [complianceReadyCount, setComplianceReadyCount] = useState<number | null>(null);
   const [batchToArchive, setBatchToArchive] = useState<Batch | null>(null);
   const [batchToDelete, setBatchToDelete] = useState<Batch | null>(null);
+
+  const tenantId = user?.tenant_id ?? "";
+  const canEdit = canWrite(user?.role);
+  const [draftOffset, setDraftOffset] = useState(0);
+  const [resumeRequest, setResumeRequest] = useState<{ tenant: string; id: string } | null>(null);
+  const resumeDraftId = resumeRequest?.tenant === tenantId ? resumeRequest.id : null;
+  const clearResumeRequest = useCallback(() => setResumeRequest(null), []);
+  const workspaceDrafts = useQuery({
+    queryKey: queryKeys.workspaceBatchDrafts(tenantId, draftOffset),
+    queryFn: ({ signal }) => listWorkspaceBatchDrafts(draftOffset, signal),
+    enabled: Boolean(tenantId) && canEdit,
+  });
 
   // Debounce search input so we don't fire a request per keystroke
   useEffect(() => {
@@ -208,9 +222,47 @@ export default function BatchesPage() {
             )}
             <TemplatesDialog />
             <BulkImportDialog onImported={fetchBatches} />
-            <CreateBatchWizard onBatchCreated={fetchBatches} />
+            {canEdit && <CreateBatchWizard key={tenantId} onBatchCreated={fetchBatches}
+              resumeDraftId={resumeDraftId} onResumeHandled={clearResumeRequest} />}
           </div>
         </div>
+
+        {canEdit && (workspaceDrafts.isError || Boolean(workspaceDrafts.data?.drafts?.length) || draftOffset > 0) && (
+          <section aria-labelledby="workspace-drafts-heading" className="rounded-md border bg-card p-4">
+            <h2 id="workspace-drafts-heading" className="text-base font-medium">Workspace drafts</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Unfinished batch forms your team can resume.</p>
+            {workspaceDrafts.isError ? (
+              <div className="mt-3 flex items-center gap-3">
+                <p role="alert" className="text-sm">Could not load workspace drafts.</p>
+                <Button variant="outline" size="sm" onClick={() => void workspaceDrafts.refetch()}>Retry</Button>
+              </div>
+            ) : (
+              <ul className="mt-2 divide-y">
+                {workspaceDrafts.data?.drafts?.map((draft) => (
+                  <li key={draft.id} className="flex items-center justify-between gap-4 py-2">
+                    <div className="min-w-0">
+                      <p className="break-words text-sm font-medium">{draft.name?.trim() || "Untitled batch"}</p>
+                      <p className="text-xs text-muted-foreground">Updated {new Date(draft.updated_at).toLocaleString()}</p>
+                    </div>
+                    <Button variant="outline" size="sm" disabled={Boolean(resumeDraftId)}
+                      aria-label={`Resume ${draft.name?.trim() || "Untitled batch"}`}
+                      onClick={() => setResumeRequest({ tenant: tenantId, id: draft.id })}>
+                      {resumeDraftId === draft.id ? "Opening…" : "Resume"}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {(draftOffset > 0 || workspaceDrafts.data?.has_more) && (
+              <div className="mt-2 flex gap-2">
+                <Button variant="outline" size="sm" disabled={draftOffset === 0}
+                  onClick={() => setDraftOffset(draftOffset - 20)}>Previous drafts</Button>
+                <Button variant="outline" size="sm" disabled={!workspaceDrafts.data?.has_more}
+                  onClick={() => setDraftOffset(draftOffset + 20)}>Next drafts</Button>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Stats Row */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -445,7 +497,7 @@ export default function BatchesPage() {
                               generating battery passports
                             </p>
                           </div>
-                          <CreateBatchWizard onBatchCreated={fetchBatches} />
+                          {canEdit && <CreateBatchWizard key={tenantId} onBatchCreated={fetchBatches} />}
                         </>
                       )}
                     </div>

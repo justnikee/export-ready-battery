@@ -21,31 +21,22 @@ import {
   Clock,
 } from "lucide-react";
 import { ComplianceScoreRing } from "../sections/ComplianceScoreRing";
-import { CertificateStatus } from "../sections/CertificateStatus";
+import { CertificateStatus, type CertificateProfile } from "../sections/CertificateStatus";
 import { BlockchainAnchors } from "../sections/BlockchainAnchors";
 import { CarbonCalculator } from "@/components/batches/carbon-calculator";
 import { normalizeGapField } from "@/lib/activation-blockers";
 import api from "@/lib/api";
 import { toast } from "sonner";
 import type { Batch, ComplianceGap, CertificateAnchor } from "@/lib/types";
-import type { CertExpiryResult } from "../types";
 
 interface ComplianceTabProps {
   batch: Batch;
-  user?: {
-    bis_r_number?: string;
-    epr_registration_number?: string;
-    iec_code?: string;
-  } | null;
+  user?: CertificateProfile | null;
   complianceScore: number | null;
   complianceGaps: ComplianceGap[];
   complianceLoading: boolean;
   anchors: CertificateAnchor[];
   anchorsLoading: boolean;
-  getCertificateExpiry: (
-    dateStr: string | undefined,
-    validityMonths: number,
-  ) => CertExpiryResult;
   onDownloadComplianceReport: () => void;
   onFetchBatch: () => Promise<void>;
   onSetConfirmCert: (val: { key: string; cert: string } | null) => void;
@@ -213,9 +204,7 @@ function GapFixRow({
   }
 
   // Declare AIS certifications
-  if (normalized === "specs.certifications: AIS-156") {
-    const certs = batch.specs?.certifications || [];
-    if (certs.includes("AIS-156")) return null;
+  if (batch.status === "DRAFT" && normalized === "specs.certifications: AIS-156") {
     return (
       <Button
         size="sm"
@@ -228,9 +217,7 @@ function GapFixRow({
       </Button>
     );
   }
-  if (normalized === "specs.certifications: AIS-038") {
-    const certs = batch.specs?.certifications || [];
-    if (certs.includes("AIS-038")) return null;
+  if (batch.status === "DRAFT" && normalized === "specs.certifications: AIS-038") {
     return (
       <Button
         size="sm"
@@ -333,7 +320,6 @@ export function ComplianceTab({
   complianceLoading,
   anchors,
   anchorsLoading,
-  getCertificateExpiry,
   onDownloadComplianceReport,
   onFetchBatch,
   onSetConfirmCert,
@@ -401,7 +387,7 @@ export function ComplianceTab({
 
               {errors.length > 0 && (
                 <GapSection
-                  title="Blocking Issues"
+                  title="Checks with issues"
                   gaps={errors}
                   color="red"
                   batchId={batch.id}
@@ -426,7 +412,7 @@ export function ComplianceTab({
               {errors.length === 0 && warnings.length === 0 && (
                 <div className="flex items-center gap-2 text-sm text-emerald-500 bg-emerald-500/10 p-3 border border-emerald-500/30">
                   <CheckCircle className="h-4 w-4" />
-                  All compliance checks passed — no issues found
+                  No issues reported by these compliance checks
                 </div>
               )}
 
@@ -516,7 +502,7 @@ export function ComplianceTab({
       )}
 
       {/* Certificates */}
-      <CertificateStatus batch={batch} user={user} getCertificateExpiry={getCertificateExpiry} />
+      <CertificateStatus batch={batch} user={user} />
 
       {/* Blockchain Anchors */}
       <BlockchainAnchors anchors={anchors} anchorsLoading={anchorsLoading} />

@@ -56,6 +56,22 @@ export async function getBatteryModel(modelId: string, page: number) {
   return data;
 }
 
+export interface RevisionBatch {
+  id: string;
+  batch_name: string;
+  status: string;
+  created_at: string;
+}
+
+export async function getBatteryModelRevision(modelId: string, revisionId: string, page: number, signal: AbortSignal) {
+  await prepareSupplierCache();
+  const { data } = await api.get<{ revision: BatteryModelRevision; batches: RevisionBatch[]; has_more: boolean }>(
+    `${modelPath(modelId)}/revisions/${encodeURIComponent(revisionId)}`,
+    { params: { page, limit: 20 }, signal },
+  );
+  return data;
+}
+
 export async function createBatteryModel(code: string, name: string) {
   const { data } = await api.post<BatteryModel>(collection, { code, name });
   return data;

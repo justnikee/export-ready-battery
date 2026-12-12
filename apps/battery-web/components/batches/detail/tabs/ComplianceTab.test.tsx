@@ -3,16 +3,6 @@ import { render, screen } from "@testing-library/react";
 import { ComplianceTab } from "./ComplianceTab";
 import { createMockBatch } from "../__mocks__/batch.mock";
 import type { ComplianceGap, CertificateAnchor } from "@/lib/types";
-import type { CertExpiryResult } from "../types";
-
-const mockGetCertificateExpiry = (
-  _dateStr: string | undefined,
-  _validityMonths: number,
-): CertExpiryResult => ({
-  status: "valid",
-  expiryDate: "2027-01-15",
-  daysRemaining: 365,
-});
 
 const defaultProps = {
   batch: createMockBatch(),
@@ -22,7 +12,6 @@ const defaultProps = {
   complianceLoading: false,
   anchors: [] as CertificateAnchor[],
   anchorsLoading: false,
-  getCertificateExpiry: mockGetCertificateExpiry,
   onDownloadComplianceReport: vi.fn(),
   onFetchBatch: vi.fn(),
   onSetConfirmCert: vi.fn(),
@@ -47,10 +36,10 @@ describe("ComplianceTab", () => {
     expect(screen.getAllByText("Passed").length).toBeGreaterThan(0);
   });
 
-  it("shows 'All compliance checks passed' when no gaps", () => {
+  it("shows 'No issues reported by these compliance checks' when no gaps", () => {
     render(<ComplianceTab {...defaultProps} />);
     expect(
-      screen.getByText(/All compliance checks passed/i),
+      screen.getByText(/No issues reported by these compliance checks/i),
     ).toBeInTheDocument();
   });
 
@@ -64,7 +53,7 @@ describe("ComplianceTab", () => {
       },
     ];
     render(<ComplianceTab {...defaultProps} complianceScore={60} complianceGaps={gaps} />);
-    expect(screen.getByText("Blocking Issues (1)")).toBeInTheDocument();
+    expect(screen.getByText("Checks with issues (1)")).toBeInTheDocument();
     expect(screen.getByText("specs.bis_number")).toBeInTheDocument();
   });
 
@@ -109,6 +98,6 @@ describe("ComplianceTab", () => {
       />,
     );
     expect(screen.getByText("EPR Registration")).toBeInTheDocument();
-    expect(screen.getByText("EPR: EPR-001")).toBeInTheDocument();
+    expect(screen.getByText("EPR-001")).toBeInTheDocument();
   });
 });

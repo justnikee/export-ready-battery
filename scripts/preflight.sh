@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 # Deterministic pre-merge gates for the whole monorepo.
-# Run from anywhere: bash scripts/preflight.sh [--fast]
-#   --fast  skip the tsc typecheck gates (the slowest step)
-# Exit 0 = every gate green; otherwise prints the failed gates and exits 1.
-# Runs under Git Bash on Windows and plain bash in CI.
+# Exit 0 means every selected command exited 0. Go test prints individual skips.
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 FAST=0
-[ "${1:-}" = "--fast" ] && FAST=1
+REQUIRE_POSTGRES=0
+for arg in "$@"; do
+  case "$arg" in
+    --fast) FAST=1 ;;
+    --require-postgres) REQUIRE_POSTGRES=1 ;;
+    --help|-h)
+      printf '%s\n' "Usage: bash scripts/preflight.sh [--fast] [--require-postgres]"
+      exit 0 ;;
+    *) printf 'Unknown flag: %s\n' "$arg" >&2; exit 2 ;;
+  esac
+done
 
 FAILED=()
 
@@ -25,22 +32,24 @@ gate() {
   fi
 }
 
-gate "battery-web vitest"        apps/battery-web       pnpm run test
+gate "battery-web vitest" apps/battery-web ./node_modules/.bin/vitest run
 
 if [ "$FAST" -eq 0 ]; then
-  # npx tsc resolves a decoy package in this pnpm workspace — must be pnpm exec
-  gate "battery-web typecheck"   apps/battery-web       pnpm exec tsc --noEmit
+  gate "battery-web typecheck" apps/battery-web ./node_modules/.bin/tsc --noEmit --incremental false
+else
+  printf '%s\n' '=== SKIP: battery-web typecheck (--fast)'
 fi
 
-for svc in battery-api; do
-  gate "${svc} go vet"           "services/${svc}"      go vet ./...
-  gate "${svc} go test"          "services/${svc}"      go test ./...
-done
+if [ "$REQUIRE_POSTGRES" -eq 0 ]; then
+  printf '%s\n' '=== PostgreSQL fixtures can skip when tools are absent; use --require-postgres for a full gate.'
+fi
+gate "battery-api go vet" services/battery-api go vet -mod=readonly ./...
+gate "battery-api go test" services/battery-api env PACKLEDGER_REQUIRE_POSTGRES="$REQUIRE_POSTGRES" go test -mod=readonly -count=1 -v ./...
 
 echo ""
 echo "========================================"
 if [ "${#FAILED[@]}" -eq 0 ]; then
-  echo "PREFLIGHT PASS — all gates green"
+  echo "PREFLIGHT PASS — selected checks exited 0; review any SKIP lines"
   exit 0
 else
   echo "PREFLIGHT FAIL — ${#FAILED[@]} gate(s) failed:"

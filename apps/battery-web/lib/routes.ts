@@ -55,6 +55,14 @@ export function prefixProductPath(_pathname: string, targetPath: string) {
   return normalizedTarget;
 }
 
+export function modelRevisionPath(modelId: string, revisionId: string) {
+  return `/dashboard/models/${encodeURIComponent(modelId)}?revision=${encodeURIComponent(revisionId)}`;
+}
+
+export function privatePackPath(packId: string) {
+  return `/dashboard/traceability?pack=${encodeURIComponent(packId)}`;
+}
+
 export function dashboardPathFromPathname(_pathname: string, subpath?: string) {
   const dashboardRoot = "/dashboard";
 

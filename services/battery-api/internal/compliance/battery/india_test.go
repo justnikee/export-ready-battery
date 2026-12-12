@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -462,4 +463,23 @@ func containsStr(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+func TestIndiaDraftNeedsExplicitCertificationDeclarations(t *testing.T) {
+	batch := validIndiaBatch()
+	batch.Status = models.BatchStatusDraft
+	batch.Specs.BatteryCategory = models.BatteryCategoryEV
+	v := &battery.IndiaValidator{}
+	result, err := v.ValidateBatch(batch, validIndiaTenant())
+	require.NoError(t, err)
+	assert.Contains(t, result.Missing, "batch.specs.certifications[AIS-156]")
+	assert.Contains(t, result.Missing, "batch.specs.certifications[AIS-038]")
+
+	batch.Specs.CertificationDeclarations = map[string]models.CertificationDeclaration{
+		"AIS-156": {By: uuid.New(), At: time.Now()},
+	}
+	result, err = v.ValidateBatch(batch, validIndiaTenant())
+	require.NoError(t, err)
+	assert.NotContains(t, result.Missing, "batch.specs.certifications[AIS-156]")
+	assert.Contains(t, result.Missing, "batch.specs.certifications[AIS-038]")
 }

@@ -2,6 +2,16 @@
 
 > **Agents: read this first every session.** Keep it short. Update when priorities shift.
 
+**Step 2 complete locally · 2026-12-12.** Template isolation passed on the candidate. Regulatory source changes and manual ingestion require platform authorization. Tally live sync defaults off for scheduled and manual callers. Both patched Next.js builds, preflight and local smoke tests passed. [Security stabilization session](sessions/2026-12-12-stabilization-security-fixes.md).
+
+**Step 3 complete locally · 2026-12-12.** Migration `000117` adds the six remaining async export types. Native integration tests cover queueing and rendering all six, stable QR resolution, historical snapshots and concurrent credits and issuance. [Publication and export integrity](sessions/2026-12-12-stabilization-publication-integrity-fixes.md).
+
+**Step 4 verified in isolation · 2026-12-12.** Chrome completed model release, batch creation, component lot import and passport publication. A separate native PostgreSQL cluster and private object root recovered the same passport, trace links and evidence. [Browser and recovery rehearsal](sessions/2026-12-12-stabilization-demo-recovery.md).
+
+**Step 5 complete locally · 2026-12-12.** Draft, creation and publication share server readiness. Private evidence stores stated expiry and revision-specific reviews. Batch UI, alerts and analytics now use one UTC review calendar, and newer releases of the linked model flag current evidence for revalidation. [Step 5 verification](sessions/2026-12-12-stabilization-step-5-complete.md).
+
+**Latest candidate verification · 2026-12-12.** The full stabilization diff passed both web builds, `make verify` and native PostgreSQL/pgvector migrations through `000119`. [Commit review](sessions/2026-12-12-stabilization-commit-review.md).
+
 **Last updated:** 2026-09-01  
 **Last session:** [sessions/2026-09-01-login-oauth-session.md](sessions/2026-09-01-login-oauth-session.md)  
 **Prior:** [sessions/2026-09-01-industry-product-briefing.md](sessions/2026-09-01-industry-product-briefing.md)  

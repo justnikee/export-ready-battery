@@ -259,7 +259,6 @@ export function StepIdentity({ initialAiMode, aiFilledFields, onAiFill, settings
     if (result.country_of_origin) { setValue("countryOfOrigin", result.country_of_origin, { shouldDirty: true }); appliedKeys.push("countryOfOrigin"); }
 
     // === EU Compliance ===
-    if (result.ce_marking) { setValue("ceMarking", true, { shouldDirty: true }); appliedKeys.push("ceMarking"); }
     if (result.carbon_footprint) { setValue("carbonFootprint", result.carbon_footprint, { shouldDirty: true }); appliedKeys.push("carbonFootprint"); }
     if (result.carbon_performance_class) { setValue("carbonPerformanceClass", result.carbon_performance_class, { shouldDirty: true }); appliedKeys.push("carbonPerformanceClass"); }
     if (result.notified_body_number) { setValue("notifiedBodyNumber", result.notified_body_number, { shouldDirty: true }); appliedKeys.push("notifiedBodyNumber"); }
@@ -305,12 +304,8 @@ export function StepIdentity({ initialAiMode, aiFilledFields, onAiFill, settings
     if (result.recycled_content_pct) setValue("recycledContent", result.recycled_content_pct, { shouldDirty: true });
 
     // === Certifications ===
-    if (result.certifications?.length > 0) {
-      const certs = result.certifications.map((c: string) => c.toUpperCase());
-      setValue("certifications", certs, { shouldDirty: true });
-    }
 
-    if (result.certifications?.length > 0) appliedKeys.push("certifications");
+
     if (result.material_composition) appliedKeys.push("materialComposition");
 
     markAiFilled(appliedKeys);
@@ -363,14 +358,7 @@ export function StepIdentity({ initialAiMode, aiFilledFields, onAiFill, settings
       setValue("marketRegion", result.market_region as BatchFormData["marketRegion"], { shouldDirty: true, shouldValidate: true });
       populated.push("Market Region");
       appliedKeys.push("marketRegion");
-      // Update certifications based on market
-      if (result.market_region === "INDIA") {
-        setValue("certifications", ["AIS-156", "AIS-038"], { shouldDirty: true });
-      } else if (result.market_region === "EU") {
-        setValue("certifications", ["CE"], { shouldDirty: true });
-      } else {
-        setValue("certifications", [], { shouldDirty: true });
-      }
+
     }
     if (result.quantity && result.quantity > 0) {
       setValue("lotSize", String(result.quantity), { shouldDirty: true });

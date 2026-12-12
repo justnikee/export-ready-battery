@@ -7,13 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
 	"path"
 	"strings"
 	"time"
 
+	"github.com/anvayalabs/battery-api/internal/limits"
 	"github.com/anvayalabs/battery-api/internal/models"
 	"github.com/anvayalabs/battery-api/internal/repository"
 
@@ -30,6 +29,8 @@ const (
 
 	// DownloadURLExpiry is how long presigned download URLs remain valid
 	DownloadURLExpiry = 24 * time.Hour
+	exportLease       = 15 * time.Minute
+	maxExportAttempts = 3
 )
 
 // ExportJobService handles async export job operations
@@ -235,94 +236,71 @@ func (s *ExportJobService) ListJobsByTenant(ctx context.Context, tenantID uuid.U
 	return jobs, total, nil
 }
 
-// GetPendingJobs retrieves jobs ready for processing
-func (s *ExportJobService) GetPendingJobs(ctx context.Context, limit int) ([]models.ExportJob, error) {
-	query := `
-		SELECT id, tenant_id, batch_id, job_type, status, passport_count, requested_by, requested_at
-		FROM export_jobs
-		WHERE status = 'PENDING'
-		ORDER BY requested_at ASC
-		LIMIT $1
-		FOR UPDATE SKIP LOCKED`
-
-	rows, err := s.db.Query(ctx, query, limit)
+// ClaimExportJobs claims work and releases any exhausted jobs in one database statement.
+func (s *ExportJobService) ClaimExportJobs(ctx context.Context, limit int) ([]models.ExportJob, error) {
+	const query = `
+		WITH exhausted AS (
+			UPDATE export_jobs
+			SET status = 'FAILED', completed_at = NOW(), error_message = 'Export worker timed out after retries',
+			    lease_id = NULL, lease_until = NULL
+			WHERE status = 'PROCESSING' AND (lease_until IS NULL OR lease_until <= NOW()) AND attempt_count >= $3
+		), candidates AS (
+			SELECT id FROM export_jobs
+			WHERE (status = 'PENDING' OR (status = 'PROCESSING' AND (lease_until IS NULL OR lease_until <= NOW())))
+			  AND attempt_count < $3
+			ORDER BY requested_at, id
+			LIMIT $1 FOR UPDATE SKIP LOCKED
+		)
+		UPDATE export_jobs AS job
+		SET status = 'PROCESSING', started_at = NOW(), lease_id = gen_random_uuid(),
+		    lease_until = NOW() + ($2::int * interval '1 second'), attempt_count = attempt_count + 1
+		FROM candidates WHERE job.id = candidates.id
+		RETURNING job.id, job.tenant_id, job.batch_id, job.job_type, job.status,
+		          job.passport_count, job.requested_by, job.requested_at, job.lease_id, job.lease_until`
+	rows, err := s.db.Query(ctx, query, limit, int(exportLease/time.Second), maxExportAttempts)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get pending jobs: %w", err)
+		return nil, fmt.Errorf("claim export jobs: %w", err)
 	}
 	defer rows.Close()
-
 	var jobs []models.ExportJob
 	for rows.Next() {
-		job := models.ExportJob{}
-		if err := rows.Scan(
-			&job.ID, &job.TenantID, &job.BatchID, &job.JobType, &job.Status,
-			&job.PassportCount, &job.RequestedBy, &job.RequestedAt,
-		); err != nil {
-			return nil, fmt.Errorf("failed to scan pending job: %w", err)
+		var job models.ExportJob
+		if err := rows.Scan(&job.ID, &job.TenantID, &job.BatchID, &job.JobType, &job.Status,
+			&job.PassportCount, &job.RequestedBy, &job.RequestedAt, &job.LeaseID, &job.LeaseUntil); err != nil {
+			return nil, fmt.Errorf("scan export claim: %w", err)
 		}
 		jobs = append(jobs, job)
 	}
-
-	return jobs, nil
+	return jobs, rows.Err()
 }
 
-// MarkJobProcessing updates job status to PROCESSING
-func (s *ExportJobService) MarkJobProcessing(ctx context.Context, jobID uuid.UUID) error {
-	query := `
-		UPDATE export_jobs
-		SET status = 'PROCESSING', started_at = NOW()
-		WHERE id = $1`
-
-	_, err := s.db.Exec(ctx, query, jobID)
+func (s *ExportJobService) completeExportClaim(ctx context.Context, job *models.ExportJob, filePath string, fileSize int64, downloadURL string, expiresAt time.Time) error {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE export_jobs SET status = 'COMPLETED', completed_at = NOW(), file_path = $3,
+			file_size_bytes = $4, download_url = $5, expires_at = $6, lease_id = NULL, lease_until = NULL
+		WHERE id = $1 AND status = 'PROCESSING' AND lease_id = $2 AND lease_until > NOW()`,
+		job.ID, job.LeaseID, filePath, fileSize, downloadURL, expiresAt)
 	if err != nil {
-		return fmt.Errorf("failed to mark job processing: %w", err)
+		return err
 	}
-
-	s.logger.Info("job marked as processing", "jobId", jobID)
+	if tag.RowsAffected() == 0 {
+		return errors.New("export claim expired or has been reassigned")
+	}
 	return nil
 }
 
-// MarkJobCompleted updates job status to COMPLETED with file info
-func (s *ExportJobService) MarkJobCompleted(ctx context.Context, jobID uuid.UUID, filePath string, fileSize int64, downloadURL string, expiresAt time.Time) error {
-	query := `
-		UPDATE export_jobs
-		SET status = 'COMPLETED', 
-			completed_at = NOW(),
-			file_path = $2,
-			file_size_bytes = $3,
-			download_url = $4,
-			expires_at = $5
-		WHERE id = $1`
-
-	_, err := s.db.Exec(ctx, query, jobID, filePath, fileSize, downloadURL, expiresAt)
-	if err != nil {
-		return fmt.Errorf("failed to mark job completed: %w", err)
+func (s *ExportJobService) failExportClaim(ctx context.Context, job *models.ExportJob, cause error) {
+	if ctx.Err() != nil {
+		return // The claim becomes eligible for recovery after the lease expires.
 	}
-
-	s.logger.Info("job completed",
-		"jobId", jobID,
-		"filePath", filePath,
-		"fileSize", fileSize,
-	)
-	return nil
-}
-
-// MarkJobFailed updates job status to FAILED with error message
-func (s *ExportJobService) MarkJobFailed(ctx context.Context, jobID uuid.UUID, errorMsg string) error {
-	query := `
-		UPDATE export_jobs
-		SET status = 'FAILED', 
-			completed_at = NOW(),
-			error_message = $2
-		WHERE id = $1`
-
-	_, err := s.db.Exec(ctx, query, jobID, errorMsg)
+	s.logger.Error("export processing failed", "job_id", job.ID, "error", cause)
+	_, err := s.db.Exec(ctx, `
+		UPDATE export_jobs SET status = 'FAILED', completed_at = NOW(),
+			error_message = 'Could not generate export', lease_id = NULL, lease_until = NULL
+		WHERE id = $1 AND status = 'PROCESSING' AND lease_id = $2 AND lease_until > NOW()`, job.ID, job.LeaseID)
 	if err != nil {
-		return fmt.Errorf("failed to mark job failed: %w", err)
+		s.logger.Error("could not record export failure", "job_id", job.ID, "error", err)
 	}
-
-	s.logger.Error("job failed", "jobId", jobID, "error", errorMsg)
-	return nil
 }
 
 // IncrementDownloadCount increments the download counter
@@ -339,17 +317,19 @@ func (s *ExportJobService) IncrementDownloadCount(ctx context.Context, jobID uui
 
 // ProcessJob processes a single export job - called by background worker
 func (s *ExportJobService) ProcessJob(ctx context.Context, job *models.ExportJob) error {
-	// Mark as processing
-	if err := s.MarkJobProcessing(ctx, job.ID); err != nil {
+	if job.LeaseID == uuid.Nil || job.LeaseUntil.IsZero() {
+		return errors.New("active export claim required")
+	}
+	ctx, cancel := context.WithDeadline(ctx, job.LeaseUntil)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 
 	// Get batch and passports
 	batch, passports, tenant, err := s.getBatchData(ctx, job.BatchID, job.TenantID)
 	if err != nil {
-		if markErr := s.MarkJobFailed(ctx, job.ID, err.Error()); markErr != nil {
-			s.logger.Error("Failed to mark job as failed", "job_id", job.ID, "mark_error", markErr, "original_error", err)
-		}
+		s.failExportClaim(ctx, job, err)
 		return err
 	}
 
@@ -387,17 +367,15 @@ func (s *ExportJobService) ProcessJob(ctx context.Context, job *models.ExportJob
 	}
 
 	if err != nil {
-		s.MarkJobFailed(ctx, job.ID, err.Error())
+		s.failExportClaim(ctx, job, err)
 		return err
 	}
 
 	// Upload to Supabase Storage
-	filePath := fmt.Sprintf("%s/%s/%s", job.TenantID, job.BatchID, job.GetFilename(batch.BatchName))
+	filePath := fmt.Sprintf("%s/%s/%s/%s/%s", job.TenantID, job.BatchID, job.ID, job.LeaseID, path.Base(job.GetFilename(batch.BatchName)))
 
 	if err := s.storageService.UploadFile(ctx, data, filePath, contentType); err != nil {
-		if markErr := s.MarkJobFailed(ctx, job.ID, "Failed to upload file: "+err.Error()); markErr != nil {
-			s.logger.Error("Failed to mark job as failed", "job_id", job.ID, "mark_error", markErr, "original_error", err)
-		}
+		s.failExportClaim(ctx, job, err)
 		return err
 	}
 
@@ -405,15 +383,13 @@ func (s *ExportJobService) ProcessJob(ctx context.Context, job *models.ExportJob
 	expiresAt := time.Now().Add(DownloadURLExpiry)
 	downloadURL, err := s.storageService.CreateSignedURL(ctx, filePath, DownloadURLExpiry)
 	if err != nil {
-		if markErr := s.MarkJobFailed(ctx, job.ID, "Failed to create download URL: "+err.Error()); markErr != nil {
-			s.logger.Error("Failed to mark job as failed", "job_id", job.ID, "mark_error", markErr, "original_error", err)
-		}
+		s.failExportClaim(ctx, job, err)
 		return err
 	}
 
 	// Mark job completed
 	fileSize := int64(len(data))
-	if err := s.MarkJobCompleted(ctx, job.ID, filePath, fileSize, downloadURL, expiresAt); err != nil {
+	if err := s.completeExportClaim(ctx, job, filePath, fileSize, downloadURL, expiresAt); err != nil {
 		return err
 	}
 
@@ -434,7 +410,7 @@ func (s *ExportJobService) getBatchData(ctx context.Context, batchID, tenantID u
 		       COALESCE((SELECT COUNT(*)::int FROM passports WHERE batch_id = b.id AND deleted_at IS NULL), 0) as total_passports,
 		       b.status, b.created_at, b.specs, COALESCE(b.gtin, '') as gtin
 		FROM batches b 
-		WHERE b.id = $1 AND b.tenant_id = $2`
+		WHERE b.id = $1 AND b.tenant_id = $2 AND b.deleted_at IS NULL`
 	batch := &models.Batch{}
 	var specsJSON []byte
 	err := s.db.QueryRow(ctx, batchQuery, batchID, tenantID).Scan(
@@ -467,7 +443,10 @@ func (s *ExportJobService) getBatchData(ctx context.Context, batchID, tenantID u
 	}
 
 	// Get tenant
-	tenantQuery := `SELECT id, company_name, address, logo_url, support_email, website FROM tenants WHERE id = $1`
+	tenantQuery := `
+		SELECT id, company_name, COALESCE(address, ''), COALESCE(logo_url, ''),
+		       COALESCE(support_email, ''), COALESCE(website, '')
+		FROM tenants WHERE id = $1`
 	tenant := &models.Tenant{}
 	err = s.db.QueryRow(ctx, tenantQuery, tenantID).Scan(
 		&tenant.ID, &tenant.CompanyName, &tenant.Address, &tenant.LogoURL, &tenant.SupportEmail, &tenant.Website,
@@ -803,10 +782,12 @@ func (s *ExportJobService) generatePLIPacket(ctx context.Context, batchID, tenan
 		}
 	}
 
-	if bisBytes, ok := s.fetchCertificateFile(ctx, profile.BISCertificatePath); ok {
+	bisBytes, hasBIS := s.fetchCertificateFile(ctx, tenantID, profile.BISCertificatePath)
+	if hasBIS {
 		files = append(files, packetFile{"04_BIS_Certificate" + certFileExt(profile.BISCertificatePath), bisBytes})
 	}
-	if pliBytes, ok := s.fetchCertificateFile(ctx, profile.PLICertificatePath); ok {
+	pliBytes, hasPLI := s.fetchCertificateFile(ctx, tenantID, profile.PLICertificatePath)
+	if hasPLI {
 		files = append(files, packetFile{"05_PLI_Certificate" + certFileExt(profile.PLICertificatePath), pliBytes})
 	}
 
@@ -815,8 +796,8 @@ func (s *ExportJobService) generatePLIPacket(ctx context.Context, batchID, tenan
 		Tenant:              fullTenant,
 		HasDVAReport:        hasDVA,
 		HasComplianceReport: hasComplianceReport,
-		HasBISCertificate:   profile.BISCertificatePath != "",
-		HasPLICertificate:   profile.PLICertificatePath != "",
+		HasBISCertificate:   hasBIS,
+		HasPLICertificate:   hasPLI,
 		DGFTClaim:           dgftClaim,
 	})
 	if err != nil {
@@ -894,40 +875,23 @@ func (s *ExportJobService) generateDGFTClaimPDF(ctx context.Context, claim *mode
 	return buf.Bytes(), nil
 }
 
-// fetchCertificateFile downloads an already-uploaded certificate from its
-// stored URL. Certificate paths on BatteryTenantProfile are stored as
-// ready-to-fetch URLs (see document_handlers.go's ViewDocument), which may be
-// public or a previously-issued signed URL that has since expired — a fetch
-// failure here is treated as "not available" rather than a fatal error, so
-// one stale certificate link doesn't block the rest of the packet.
-func (s *ExportJobService) fetchCertificateFile(ctx context.Context, fileURL string) ([]byte, bool) {
-	if fileURL == "" {
+// fetchCertificateFile only retrieves an owned private compliance object.
+func (s *ExportJobService) fetchCertificateFile(ctx context.Context, tenantID uuid.UUID, storedURL string) ([]byte, bool) {
+	if s.storageService == nil || storedURL == "" {
 		return nil, false
 	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fileURL, nil)
+	const bucket = "compliance-docs"
+	key, ok := s.storageService.ExtractStoragePath(storedURL, bucket)
+	if !ok || tenantID == uuid.Nil || !strings.HasPrefix(key, tenantID.String()+"/") ||
+		path.Clean(key) != key || strings.Contains(key, "..") || strings.ContainsAny(key, "%\\?#") {
+		return nil, false
+	}
+	data, err := s.storageService.DownloadPrivateFileFromBucket(ctx, bucket, key, limits.MaxCertUploadBytes)
 	if err != nil {
+		s.logger.Warn("PLI packet: certificate unavailable", "tenant_id", tenantID)
 		return nil, false
 	}
-
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		s.logger.Warn("PLI packet: failed to fetch certificate file", "url", fileURL, "error", err)
-		return nil, false
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		s.logger.Warn("PLI packet: certificate file fetch returned non-200", "url", fileURL, "status", resp.StatusCode)
-		return nil, false
-	}
-
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, false
-	}
-	return data, true
+	return data, len(data) > 0
 }
 
 // certFileExt extracts a file extension from a certificate URL, stripping

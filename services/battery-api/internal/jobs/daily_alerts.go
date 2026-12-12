@@ -25,11 +25,11 @@ func runDailyAlerts(alertSvc *services.AlertService) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	slog.Info("[daily-alerts] starting certificate expiry check")
-	if err := alertSvc.CheckCertificateExpiries(ctx, 30); err != nil {
-		slog.Error("[daily-alerts] certificate expiry check failed", "error", err)
+	slog.Info("[daily-alerts] starting certificate review check")
+	if err := alertSvc.CheckCertificateReviews(ctx, 0); err != nil {
+		slog.Error("[daily-alerts] certificate review check failed", "error", err)
 	} else {
-		slog.Info("[daily-alerts] certificate expiry check completed")
+		slog.Info("[daily-alerts] certificate review check completed")
 	}
 
 	slog.Info("[daily-alerts] starting compliance score check")

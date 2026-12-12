@@ -10,21 +10,23 @@ import (
 	"github.com/anvayalabs/battery-api/internal/repository"
 )
 
-// StartSyncTicker starts a background goroutine that polls enabled Tally configs
-// and syncs stock items + vouchers on the configured frequency (default 5 min).
-func StartSyncTicker(repo repository.RepositoryInterface, defaultInterval time.Duration) {
+// StartSyncTicker polls enabled workspace configs when the deployment permits live sync.
+func StartSyncTicker(repo repository.RepositoryInterface, defaultInterval time.Duration, liveSyncEnabled bool) {
+	if !liveSyncEnabled {
+		return
+	}
+
 	ticker := time.NewTicker(defaultInterval)
 	go func() {
 		// Run once immediately, then on each tick
-		RunSync(context.Background(), repo)
+		runScheduledSync(context.Background(), repo)
 		for range ticker.C {
-			RunSync(context.Background(), repo)
+			runScheduledSync(context.Background(), repo)
 		}
 	}()
 }
 
-// RunSync iterates over all enabled Tally sync configs and pulls data from each.
-func RunSync(ctx context.Context, repo repository.RepositoryInterface) {
+func runScheduledSync(ctx context.Context, repo repository.RepositoryInterface) {
 	configs, err := repo.ListEnabledTallySyncConfigs(ctx)
 	if err != nil {
 		slog.Error("[tally-sync] failed to list enabled configs", "error", err)

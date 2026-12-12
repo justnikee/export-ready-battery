@@ -1198,7 +1198,9 @@ func (f *fakeTeamRepo) GetUnreadAlerts(ctx context.Context, tenantID uuid.UUID, 
 func (f *fakeTeamRepo) GetUnreadAlertCount(ctx context.Context, tenantID uuid.UUID) (int, error) {
 	return 0, nil
 }
-func (f *fakeTeamRepo) MarkAlertRead(ctx context.Context, alertID, tenantID uuid.UUID) error { return nil }
+func (f *fakeTeamRepo) MarkAlertRead(ctx context.Context, alertID, tenantID uuid.UUID) error {
+	return nil
+}
 func (f *fakeTeamRepo) MarkAlertEmailed(ctx context.Context, alertID uuid.UUID) error { return nil }
 func (f *fakeTeamRepo) HasRecentAlert(ctx context.Context, tenantID uuid.UUID, alertType string, resourceID *string, within time.Duration) (bool, error) {
 	return false, nil
@@ -1302,7 +1304,7 @@ func (f *fakeTeamRepo) GetSupplierByInvitationToken(ctx context.Context, token s
 func (f *fakeTeamRepo) ListSuppliersByTenant(ctx context.Context, tenantID uuid.UUID, status string) ([]models.Supplier, error) {
 	return nil, nil
 }
-func (f *fakeTeamRepo) UpdateSupplierStatus(ctx context.Context, id uuid.UUID, status string) error {
+func (f *fakeTeamRepo) UpdateSupplierStatus(ctx context.Context, tenantID, id uuid.UUID, status string) error {
 	return nil
 }
 func (f *fakeTeamRepo) UpdateSupplierAcceptance(ctx context.Context, id uuid.UUID, passwordHash string) error {
@@ -1318,8 +1320,8 @@ func (f *fakeTeamRepo) GetSupplierDocumentByID(ctx context.Context, id uuid.UUID
 func (f *fakeTeamRepo) ListTenantSupplierDocuments(ctx context.Context, tenantID uuid.UUID, status string, supplierID *uuid.UUID) ([]models.SupplierDocument, error) {
 	return nil, nil
 }
-func (f *fakeTeamRepo) UpdateSupplierDocumentStatus(ctx context.Context, id uuid.UUID, status, reviewerNotes string, reviewedBy uuid.UUID) error {
-	return nil
+func (f *fakeTeamRepo) ReviewSupplierDocument(ctx context.Context, tenantID, id, reviewerID uuid.UUID, status, notes string) (string, string, error) {
+	return "", "", nil
 }
 func (f *fakeTeamRepo) GetSupplierRiskProfilesBySuppliers(ctx context.Context, tenantID uuid.UUID, supplierIDs []uuid.UUID) ([]models.SupplierRiskProfile, error) {
 	return nil, nil
@@ -1387,4 +1389,12 @@ func (f *fakeTeamRepo) GetActiveSupplierCompanyName(context.Context, uuid.UUID, 
 
 func (f *fakeTeamRepo) GetSupplierDocumentForDownload(context.Context, uuid.UUID, uuid.UUID, *uuid.UUID) (*models.SupplierDocument, error) {
 	return nil, pgx.ErrNoRows
+}
+
+func (f *fakeTeamRepo) GetBatteryModelRevision(ctx context.Context, tenantID, revisionID uuid.UUID) (models.BatteryModelRevision, models.BatteryModelRevisionLink, error) {
+ return models.BatteryModelRevision{}, models.BatteryModelRevisionLink{}, nil
+}
+
+func (f *fakeTeamRepo) ListBatteryModelRevisionBatches(ctx context.Context, tenantID, revisionID uuid.UUID, limit, offset int) ([]models.BatteryModelRevisionBatch, error) {
+ return nil, nil
 }

@@ -93,6 +93,10 @@ Multi-tenant SaaS for Indian **battery** manufacturers exporting to EU/global. I
 | [025](decisions/025-p06-upload-body-limits.md) | Unified HTTP body / multipart upload limits (P-06) |
 | [026](decisions/026-p07-market-region-filter.md) | Server-side batch market_region list filter (P-07) |
 | [027](decisions/027-p08-dashboard-bootstrap.md) | Dashboard bootstrap endpoint (P-08) |
+| [045](decisions/045-regulatory-source-ownership-and-tally-live-sync.md) | Platform ownership for regulatory sources and deployment opt-in for Tally live sync |
+| [046](decisions/046-export-job-types-and-history.md) | Expand export job types while preserving persisted history |
+| [047](decisions/047-staged-readiness-and-evidence-expiry.md) | Stage-specific readiness and private evidence expiry provenance |
+| [048](decisions/048-certificate-review-calendar-and-model-changes.md) | Shared certificate review calendar and model-aware evidence review |
 
 ---
 

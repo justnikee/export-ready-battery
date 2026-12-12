@@ -104,3 +104,29 @@ func TestResolvePassport_MissingQuery(t *testing.T) {
 		t.Fatalf("expected 400, got %d", rr.Code)
 	}
 }
+
+func TestResolvePassport_AmbiguousSerial(t *testing.T) {
+	repo := new(repository.MockRepository)
+	handler := newTestHandler(repo)
+	tenantID := uuid.New()
+	serial := "EU-FOO-LFP-2026-00001"
+	repo.On("GetPassportBySerialForTenant", mock.Anything, tenantID, serial).
+		Return(nil, repository.ErrAmbiguousPassportSerial).Once()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/passports/resolve?q="+serial, nil)
+	req = setAuthContext(req, tenantID, "ops@test.com", models.ProductTypeBattery)
+	response := httptest.NewRecorder()
+	handler.ResolvePassport(response, req)
+
+	if response.Code != http.StatusConflict {
+		t.Fatalf("expected conflict, got %d: %s", response.Code, response.Body)
+	}
+	var body map[string]string
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body["error"] == "" || body["uuid"] != "" {
+		t.Fatalf("expected guidance without choosing a pack, got %v", body)
+	}
+	repo.AssertExpectations(t)
+}

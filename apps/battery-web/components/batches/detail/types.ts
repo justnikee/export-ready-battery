@@ -1,5 +1,5 @@
 // Local types for batch detail page components
-import type { Batch, Passport, CertificateAnchor, ComplianceGap } from "@/lib/types";
+import type { Passport } from "@/lib/types";
 
 export type MarketRegion = "INDIA" | "EU" | "GLOBAL";
 
@@ -11,11 +11,6 @@ export interface PaginationInfo {
   total: number;
   totalPages: number;
   hasMore: boolean;
-}
-
-export interface BatchResponse {
-  batch: Batch;
-  passport_count?: number;
 }
 
 export interface PassportsResponse {
@@ -31,13 +26,7 @@ export interface PassportsResponse {
 // the detail-page modules that import it from ./types.
 export type { ActivationBlockers } from "@/lib/activation-blockers";
 
-export type CertExpiryStatus = "valid" | "warning" | "expired" | "unset";
-
-export interface CertExpiryResult {
-  status: CertExpiryStatus;
-  expiryDate: string | null;
-  daysRemaining: number | null;
-}
+export type PublicationAssessment = "checking" | "unavailable" | "blocked" | "ready";
 
 export interface BlockerAction {
   label: string;

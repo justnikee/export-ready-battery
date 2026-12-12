@@ -2,7 +2,7 @@ import { listManufacturerSupplierDocuments } from "@/lib/api/supplier-documents"
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/lib/api'
 import { Batch } from '@/lib/types'
-import { getBatteryModel, listBatteryModels } from '@/lib/api/battery-models'
+import { getBatteryModel, getBatteryModelRevision, listBatteryModels } from '@/lib/api/battery-models'
 import { getFleetStats, getFleetWorstHealth, getFleetEvents, getFleetGeo, getFleetThermalEvents } from '@/lib/api/fleet'
 
 // Query keys factory for consistent cache management
@@ -10,15 +10,21 @@ export const queryKeys = {
     batches: (tenantId: string, productType?: string, page?: number, limit?: number) =>
         ['batches', tenantId, productType, page, limit] as const,
     batch: (id: string) => ['batch', id] as const,
+    workspaceBatchDrafts: (tenantId: string, offset?: number) =>
+        offset === undefined ? ['workspaceBatchDrafts', tenantId] as const : ['workspaceBatchDrafts', tenantId, offset] as const,
     batchPublication: (tenantId: string, batchId: string) => ['batchPublication', tenantId, batchId] as const,
+    batchCompliance: (workspace: string, batchId: string) => ['batchCompliance', workspace, batchId] as const,
     traceability: (tenantId: string, kind: string, value: string, page: number) =>
         ['traceability', tenantId, kind, value, page] as const,
+    batchReadinessPreview: (workspace: string, payload: string) => ["batchReadinessPreview", workspace, payload] as const,
     releaseEvidence: (workspace: string, kind?: "batch" | "pack", id?: string, page?: number) =>
         kind === undefined ? ['releaseEvidence', workspace] as const : ['releaseEvidence', workspace, kind, id, page] as const,
     batteryModels: (tenantId: string, page?: number) =>
         page === undefined ? ['batteryModels', tenantId] as const : ['batteryModels', tenantId, page] as const,
     batteryModel: (tenantId: string, modelId: string, page?: number) =>
         page === undefined ? ['batteryModel', tenantId, modelId] as const : ['batteryModel', tenantId, modelId, page] as const,
+    batteryModelRevision: (tenantId: string, modelId: string, revisionId: string, page: number) =>
+        ['batteryModelRevision', tenantId, modelId, revisionId, page] as const,
     dashboardStats: (tenantId: string) => ['dashboardStats', tenantId] as const,
     templates: (tenantId: string, productType?: string) => ['templates', tenantId, productType] as const,
     analytics: {
@@ -54,6 +60,15 @@ export function useBatteryModel(tenantId: string, modelId: string, page: number)
         enabled: Boolean(tenantId && modelId),
         refetchOnWindowFocus: false,
         refetchOnReconnect: false,
+        retry: false,
+    })
+}
+
+export function useBatteryModelRevision(tenantId: string, modelId: string, revisionId: string, page: number) {
+    return useQuery({
+        queryKey: queryKeys.batteryModelRevision(tenantId, modelId, revisionId, page),
+        queryFn: ({ signal }) => getBatteryModelRevision(modelId, revisionId, page, signal),
+        enabled: Boolean(tenantId && modelId && revisionId),
         retry: false,
     })
 }
