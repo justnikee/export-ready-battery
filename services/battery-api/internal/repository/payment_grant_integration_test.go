@@ -2,48 +2,19 @@ package repository
 
 import (
 	"context"
-	"fmt"
-	"github.com/anvayalabs/battery-api/internal/db"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/anvayalabs/battery-api/internal/db"
+	"github.com/anvayalabs/battery-api/internal/testutil"
 	"github.com/google/uuid"
 )
 
 // This fixture uses a disposable local PostgreSQL cluster and never reads DATABASE_URL.
 func paymentGrantTestRepository(t *testing.T) *Repository {
 	t.Helper()
-	initdb, err := exec.LookPath("initdb")
-	if err != nil {
-		t.Skip("initdb unavailable")
-	}
-	pgctl, err := exec.LookPath("pg_ctl")
-	if err != nil {
-		t.Skip("pg_ctl unavailable")
-	}
-	dir, err := os.MkdirTemp("", "payment-grant-pg-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	data := filepath.Join(dir, "data")
-	if out, err := exec.Command(initdb, "-D", data, "-A", "trust", "-U", "postgres", "--no-locale").CombinedOutput(); err != nil {
-		t.Fatalf("initdb: %v %s", err, out)
-	}
-	if out, err := exec.Command(pgctl, "-D", data, "-l", filepath.Join(dir, "postgres.log"), "-o", fmt.Sprintf("-F -k %s -h ''", dir), "-w", "start").CombinedOutput(); err != nil {
-		t.Fatalf("start postgres: %v %s", err, out)
-	}
-	t.Cleanup(func() { exec.Command(pgctl, "-D", data, "-m", "immediate", "-w", "stop").Run() })
-	pool, err := pgxpool.New(context.Background(), fmt.Sprintf("host=%s user=postgres dbname=postgres sslmode=disable", dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testutil.OpenPostgres(t)
 	schema := `CREATE TABLE public.tenants(id uuid PRIMARY KEY,quota_balance int DEFAULT 0,bonus_seats int DEFAULT 0,plan_type text,plan_status text,subscription_expires_at timestamptz);
  CREATE TABLE public.transactions(id uuid PRIMARY KEY,tenant_id uuid,description text,quota_change int,payment_id text,created_at timestamptz);
  CREATE UNIQUE INDEX idx_transactions_payment_id ON public.transactions(payment_id) WHERE payment_id IS NOT NULL;`

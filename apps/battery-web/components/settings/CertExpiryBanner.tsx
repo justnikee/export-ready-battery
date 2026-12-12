@@ -50,8 +50,7 @@ export function CertExpiryBanner() {
         <p
           className={`text-sm font-medium ${hasCritical ? "text-red-800" : "text-amber-800"}`}
         >
-          {alerts.length} certificate{alerts.length > 1 ? "s" : ""}{" "}
-          {hasCritical ? "expired or expiring" : "expiring"} within 30 days
+          {alerts.length} certificate review reminder{alerts.length === 1 ? "" : "s"}
         </p>
         <div className="mt-2 space-y-1.5">
           {alerts.slice(0, 5).map((alert) => (

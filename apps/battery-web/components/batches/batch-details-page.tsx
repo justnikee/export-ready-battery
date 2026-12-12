@@ -74,6 +74,7 @@ export default function BatchDetailsPage() {
     exportsHref,
     isDraft,
     activationResult,
+    publicationAssessment,
     region,
     isIndia,
     isEU,
@@ -81,7 +82,6 @@ export default function BatchDetailsPage() {
     fetchBatch,
     fetchPassports,
     fetchAnchors,
-    fetchCompliance,
     handleUploadComplete,
     handlePageChange,
     handleDownloadQR,
@@ -102,7 +102,6 @@ export default function BatchDetailsPage() {
     handleDeleteDraft,
     handlePatchSpec,
     handleAnchorCertificate,
-    getCertificateExpiry,
     getAnchorForCertType,
     verifications,
     verificationsLoading,
@@ -175,6 +174,7 @@ export default function BatchDetailsPage() {
               passportCount={passportCount}
               isDraft={isDraft}
               activationResult={activationResult}
+              publicationAssessment={publicationAssessment}
               activating={activating}
               deletingDraft={deletingDraft}
               batchesHref={batchesHref}
@@ -210,10 +210,8 @@ export default function BatchDetailsPage() {
           batch={batch}
           activationBlockerCount={activationResult.blocking.length}
           passportCount={passportCount}
-          complianceScore={complianceScore}
+          publicationAssessment={publicationAssessment}
           region={region}
-          verifications={verifications}
-          user={user}
         />
 
         {/* ── ACTIVATION CHECKLIST ── */}
@@ -283,7 +281,6 @@ export default function BatchDetailsPage() {
                 complianceScore={complianceScore}
                 activationResult={activationResult}
                 region={region}
-                getCertificateExpiry={getCertificateExpiry}
                 getAnchorForCertType={getAnchorForCertType}
                 handleAnchorCertificate={handleAnchorCertificate}
                 anchoringCert={anchoringCert}
@@ -315,7 +312,6 @@ export default function BatchDetailsPage() {
                 complianceLoading={complianceLoading}
                 anchors={anchors}
                 anchorsLoading={anchorsLoading}
-                getCertificateExpiry={getCertificateExpiry}
                 onDownloadComplianceReport={handleDownloadComplianceReport}
                 onFetchBatch={fetchBatch}
                 onSetConfirmCert={setConfirmCert}

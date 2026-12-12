@@ -11,7 +11,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import type { Batch } from "@/lib/types";
-import type { MarketRegion, ActivationBlockers } from "./types";
+import type { MarketRegion, ActivationBlockers, PublicationAssessment } from "./types";
 import {
   BatchStatusBadge,
   MarketBadge,
@@ -22,6 +22,7 @@ interface BatchHeaderProps {
   passportCount: number;
   isDraft: boolean;
   activationResult: ActivationBlockers;
+  publicationAssessment: PublicationAssessment;
   activating: boolean;
   deletingDraft: boolean;
   batchesHref: string;
@@ -45,6 +46,7 @@ export function BatchHeader({
   batch,
   isDraft,
   activationResult,
+  publicationAssessment,
   activating,
   deletingDraft,
   batchesHref,
@@ -55,7 +57,8 @@ export function BatchHeader({
 }: BatchHeaderProps) {
   const router = useRouter();
   const region = (batch.market_region || "GLOBAL") as MarketRegion;
-  const hasBlockers = activationResult.blocking.length > 0;
+  const hasBlockers = publicationAssessment === "blocked";
+  const checking = publicationAssessment === "checking";
 
   return (
     <div className="flex flex-col gap-4">
@@ -118,9 +121,9 @@ export function BatchHeader({
                   }
                   onActivate();
                 }}
-                disabled={activating}
+                disabled={activating || checking}
                 className={
-                  hasBlockers
+                  publicationAssessment !== "ready"
                     ? "bg-muted text-muted-foreground hover:bg-muted/80"
                     : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-none"
                 }
@@ -130,7 +133,7 @@ export function BatchHeader({
                     : "Review passport count and credit cost"
                 }
               >
-                {activating ? (
+                {checking ? "Checking publication readiness…" : activating ? (
                   <>
                     <div className="h-4 w-4 mr-2 animate-spin rounded-full border-2 border-white border-t-transparent" />
                     Please wait…
@@ -138,7 +141,7 @@ export function BatchHeader({
                 ) : (
                   <>
                     <Unlock className="mr-2 h-4 w-4" />
-                    Review Publication
+                    {publicationAssessment === "unavailable" ? "Retry publication assessment" : "Review Publication"}
                   </>
                 )}
               </Button>

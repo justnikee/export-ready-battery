@@ -1,8 +1,22 @@
-.PHONY: dev build test migrate-up lint format clean deps
+.PHONY: dev build test migrate-up lint format clean deps verify test-migrations
 
-# Load .env file if present
+# Preserve legacy targets. Run isolated verification separately from dotenv-based commands.
+ifneq ($(filter verify test-migrations,$(MAKECMDGOALS)),)
+ifneq ($(filter-out verify test-migrations,$(MAKECMDGOALS)),)
+$(error Run verify and test-migrations separately from legacy targets)
+endif
+else
 -include .env
 export
+endif
+
+.DEFAULT_GOAL := dev
+
+verify:
+	bash scripts/preflight.sh --require-postgres
+
+test-migrations:
+	cd services/battery-api && go test -mod=readonly -count=1 -v -tags=migrationtest ./cmd/migration_runner
 
 # ---------------------------------------------------------------------------
 # Development

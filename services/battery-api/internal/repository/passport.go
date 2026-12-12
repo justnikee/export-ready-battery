@@ -277,7 +277,7 @@ func (r *Repository) GetPassportWithSpecs(ctx context.Context, id uuid.UUID) (*m
 		       p.state_of_health, p.last_soh_update_timestamp,
 		       p.ownership_history, p.repair_events, p.replacement_events,
 		       p.recycling_status, p.recycler_epr_id, p.recycling_date, p.owner_id,
-		       p.battery_passport_id,
+		       COALESCE(p.battery_passport_id, ''),
 		       b.batch_name, COALESCE(b.model_name, ''), COALESCE(b.product_type, 'BATTERY'), b.specs, b.market_region,
        b.manufacturing_start_date, b.manufacturing_end_date,
        COALESCE(b.specs->>'cell_source', ''), COALESCE(b.specs->>'bill_of_entry_no', ''), COALESCE(b.specs->>'country_of_origin', ''),

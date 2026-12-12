@@ -4,25 +4,22 @@ import { BatchStatusCard } from "./BatchStatusCard";
 import { createMockBatch } from "./__mocks__/batch.mock";
 
 describe("BatchStatusCard", () => {
-  it("renders the lifecycle stepper and a single export-readiness section", () => {
+  it("renders the lifecycle stepper and a single batch-data section", () => {
     render(
       <BatchStatusCard
         batch={createMockBatch({ status: "DRAFT" })}
         activationBlockerCount={2}
         passportCount={0}
-        complianceScore={85}
+        publicationAssessment="blocked"
         region="INDIA"
       />,
     );
     // Stepper stages
     expect(screen.getByText("Created")).toBeInTheDocument();
     expect(screen.getByText("Activated")).toBeInTheDocument();
-    // One readiness section (not a competing "Export Readiness %")
-    expect(screen.getByText("Export readiness")).toBeInTheDocument();
-    // Supporting chips, not the stage-level ones
-    expect(screen.getByText("Specs")).toBeInTheDocument();
-    expect(screen.getByText("Compliance")).toBeInTheDocument();
-    expect(screen.getByText("Certificates")).toBeInTheDocument();
+    expect(screen.getByText("Batch data")).toBeInTheDocument();
+    expect(screen.getByText("Specs recorded")).toBeInTheDocument();
+    expect(screen.getByText(/clear 2 activation requirements/i)).toBeInTheDocument();
   });
 
   it("does not duplicate stage signals as readiness chips", () => {
@@ -31,7 +28,7 @@ describe("BatchStatusCard", () => {
         batch={createMockBatch({ status: "ACTIVE" })}
         activationBlockerCount={0}
         passportCount={10}
-        complianceScore={90}
+        publicationAssessment="ready"
         region="INDIA"
       />,
     );
@@ -47,21 +44,21 @@ describe("BatchStatusCard", () => {
         batch={createMockBatch({ status: "ACTIVE", market_region: "EU" })}
         activationBlockerCount={0}
         passportCount={5}
-        complianceScore={90}
+        publicationAssessment="ready"
         region="EU"
       />,
     );
-    expect(screen.getByText("Carbon")).toBeInTheDocument();
+    expect(screen.getByText("Carbon estimate recorded")).toBeInTheDocument();
 
     rerender(
       <BatchStatusCard
         batch={createMockBatch({ status: "ACTIVE", market_region: "INDIA" })}
         activationBlockerCount={0}
         passportCount={5}
-        complianceScore={90}
+        publicationAssessment="ready"
         region="INDIA"
       />,
     );
-    expect(screen.queryByText("Carbon")).not.toBeInTheDocument();
+    expect(screen.queryByText("Carbon estimate recorded")).not.toBeInTheDocument();
   });
 });

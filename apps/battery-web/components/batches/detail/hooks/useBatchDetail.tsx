@@ -1,12 +1,12 @@
 "use client";
 
 import { createExportJob } from "@/lib/api/exports";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import api from "@/lib/api";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/hooks/use-queries";
-import { getBatchPublicationQuote, publishBatch, type BatchPublicationQuote } from "@/lib/api/batches";
+import { getBatchCompliance, getBatchDetail, getBatchPublicationQuote, publishBatch, type BatchPublicationQuote } from "@/lib/api/batches";
 import {
   createCertificateAnchor,
   getCertificateAnchors,
@@ -18,11 +18,7 @@ import {
   autoVerifyBatch,
 } from "@/lib/api/registry";
 import { useAuth } from "@/context/auth-context";
-import {
-  getActivationBlockers,
-  mergeActivationBlockers,
-  formatBlockerLabel,
-} from "@/lib/activation-blockers";
+import { formatBlockerLabel, publicationChecklist } from "@/lib/activation-blockers";
 import { getApiErrorMessage, toApiError } from "@/lib/utils";
 import { toast } from "sonner";
 import { dashboardPathFromPathname } from "@/lib/routes";
@@ -30,17 +26,13 @@ import type {
   Batch,
   Passport,
   CertificateAnchor,
-  ComplianceGap,
   RegistryVerification,
 } from "@/lib/types";
 import type {
-  BatchResponse,
   PassportsResponse,
   PaginationInfo,
-  ActivationBlockers,
+  PublicationAssessment,
   MarketRegion,
-  CertExpiryResult,
-  CertExpiryStatus,
 } from "../types";
 
 export function useBatchDetail(batchId: string, pathname: string) {
@@ -70,11 +62,22 @@ export function useBatchDetail(batchId: string, pathname: string) {
     cert: string;
   } | null>(null);
 
-  // Compliance state
-  const [complianceScore, setComplianceScore] = useState<number | null>(null);
-  const [complianceGaps, setComplianceGaps] = useState<ComplianceGap[]>([]);
-  const [serverReadiness, setServerReadiness] = useState<{batchId: string; blocking: string[]; warnings: string[]} | null>(null);
-  const [complianceLoading, setComplianceLoading] = useState(false);
+  const complianceQuery = useQuery({
+    queryKey: queryKeys.batchCompliance(user ? `${user.tenant_id}:${user.id}` : "", batchId),
+    queryFn: ({ signal }) => getBatchCompliance(batchId, signal),
+    enabled: Boolean(user?.tenant_id && batchId),
+    retry: false,
+  });
+  const { data: compliance, isFetching: complianceLoading, isError: complianceFailed, refetch: refreshCompliance } = complianceQuery;
+  const serverReadiness = !complianceLoading && !complianceFailed ? compliance?.readiness : null;
+  const legacyAssessment = !complianceLoading && !complianceFailed ? compliance?.activation : null;
+  const readyToPublish = serverReadiness ? serverReadiness.status === "ready" : legacyAssessment?.valid;
+  const publicationAssessment: PublicationAssessment = complianceLoading ? "checking"
+    : readyToPublish === undefined ? "unavailable" : readyToPublish ? "ready" : "blocked";
+  const activationResult = useMemo(
+    () => publicationChecklist(serverReadiness, legacyAssessment),
+    [serverReadiness, legacyAssessment],
+  );
 
   // Anchors state
   const [anchors, setAnchors] = useState<CertificateAnchor[]>([]);
@@ -121,34 +124,18 @@ export function useBatchDetail(batchId: string, pathname: string) {
   // Data fetching
   // ───────────────────────────────────────────────────────────────
 
-  const fetchCompliance = useCallback(async () => {
-    setComplianceLoading(true);
+  const fetchBatch = useCallback(async (reloadCompliance = true) => {
     try {
-      const res = await api.get(`/batches/${batchId}/compliance`);
-      const result = res.data.activation;
-      setServerReadiness(result ? {batchId, blocking: [...(result.missing ?? []), ...(result.errors ?? [])], warnings: result.warnings ?? []} : null);
-      setComplianceScore(res.data.compliance_score ?? null);
-      setComplianceGaps(res.data.compliance_gaps ?? []);
-    } catch {
-      setServerReadiness(null);
-      toast.error("Failed to load compliance data");
-    } finally {
-      setComplianceLoading(false);
-    }
-  }, [batchId]);
-
-  const fetchBatch = useCallback(async () => {
-    try {
-      const response = await api.get<BatchResponse>(`/batches/${batchId}`);
-      setBatch(response.data.batch);
-      setPassportCount(response.data.passport_count || 0);
-      await fetchCompliance();
+      const detail = await getBatchDetail(batchId);
+      setBatch(detail.batch);
+      setPassportCount(detail.passport_count || 0);
+      if (reloadCompliance && user?.tenant_id) await refreshCompliance();
     } catch {
       toast.error("Failed to load batch details");
     } finally {
       setLoading(false);
     }
-  }, [batchId, fetchCompliance]);
+  }, [batchId, refreshCompliance, user?.tenant_id]);
 
   const fetchPassports = useCallback(
     async (page = 1, limit = 50) => {
@@ -199,7 +186,7 @@ export function useBatchDetail(batchId: string, pathname: string) {
   // Eager-load data needed by Overview + header on mount.
   // Registry verifications are lazy-loaded by the Registry tab.
   useEffect(() => {
-    fetchBatch();
+    fetchBatch(false);
     fetchPassports(1, 50);
     fetchAnchors();
   }, [fetchBatch, fetchPassports, fetchAnchors]);
@@ -669,13 +656,21 @@ export function useBatchDetail(batchId: string, pathname: string) {
 
   const reviewPublication = useCallback(async () => {
     if (!batch || !user || publicationInProgress.current) return;
-    if (serverReadiness?.batchId !== batchId) {
-      await fetchCompliance();
-      toast.info("Review the refreshed publication requirements before continuing.");
+    if (readyToPublish === undefined) {
+      const refreshed = await refreshCompliance();
+      if (refreshed.isError || (!refreshed.data?.readiness && !refreshed.data?.activation)) {
+        toast.error("Publication assessment unavailable. Try again.");
+      } else {
+        toast.info("Review the refreshed publication requirements before continuing.");
+      }
       return;
     }
-    const preflight = serverReadiness;
-    if (preflight.blocking.length > 0) {
+    const preflight = activationResult;
+    if (!readyToPublish) {
+      if (preflight.blocking.length === 0) {
+        toast.error("Publication is blocked. Review the assessment again.");
+        return;
+      }
       toast.error(
         <div className="space-y-2">
           <p>
@@ -684,7 +679,7 @@ export function useBatchDetail(batchId: string, pathname: string) {
           </p>
           <ul className="list-disc pl-4 text-sm space-y-0.5">
             {preflight.blocking.slice(0, 8).map((blocker, index) => (
-              <li key={index}>{formatBlockerLabel(blocker)}</li>
+              <li key={index}>{preflight.labels?.[blocker] ?? formatBlockerLabel(blocker)}</li>
             ))}
             {preflight.blocking.length > 8 && (
               <li>...and {preflight.blocking.length - 8} more</li>
@@ -718,7 +713,7 @@ export function useBatchDetail(batchId: string, pathname: string) {
       publicationInProgress.current = false;
       setActivating(false);
     }
-  }, [batch, batchId, user, queryClient, fetchCompliance, serverReadiness]);
+  }, [batch, batchId, user, queryClient, refreshCompliance, readyToPublish, activationResult]);
 
   const handleActivateBatch = useCallback(async () => {
     if (!publicationQuote || publicationInProgress.current ||
@@ -875,41 +870,6 @@ export function useBatchDetail(batchId: string, pathname: string) {
   // Certificate helpers
   // ───────────────────────────────────────────────────────────────
 
-  const getCertificateExpiry = useCallback(
-    (dateStr: string | undefined, validityMonths: number): CertExpiryResult => {
-      if (!dateStr)
-        return { status: "unset", expiryDate: null, daysRemaining: null };
-      const issueDate = new Date(dateStr);
-      if (isNaN(issueDate.getTime()))
-        return { status: "unset", expiryDate: null, daysRemaining: null };
-      const expiryDate = new Date(issueDate);
-      expiryDate.setMonth(expiryDate.getMonth() + validityMonths);
-      const now = new Date();
-      const msPerDay = 1000 * 60 * 60 * 24;
-      const daysRemaining = Math.ceil(
-        (expiryDate.getTime() - now.getTime()) / msPerDay,
-      );
-      if (daysRemaining < 0)
-        return {
-          status: "expired",
-          expiryDate: expiryDate.toISOString().split("T")[0],
-          daysRemaining,
-        };
-      if (daysRemaining <= 90)
-        return {
-          status: "warning",
-          expiryDate: expiryDate.toISOString().split("T")[0],
-          daysRemaining,
-        };
-      return {
-        status: "valid",
-        expiryDate: expiryDate.toISOString().split("T")[0],
-        daysRemaining,
-      };
-    },
-    [],
-  );
-
   const getAnchorForCertType = useCallback(
     (certType: string): CertificateAnchor | undefined =>
       anchors.find((a) => a.cert_type === certType),
@@ -922,14 +882,6 @@ export function useBatchDetail(batchId: string, pathname: string) {
   // ───────────────────────────────────────────────────────────────
 
   const isDraft = batch?.status !== "ACTIVE" && batch?.status !== "ARCHIVED";
-  // Merge the instant client-side heuristic with the authoritative backend gaps
-  // (GET /compliance now evaluates live, even for drafts) so the activation
-  // checklist reflects exactly what the backend gate will enforce.
-  const activationResult =
-    batch && isDraft
-      ? (serverReadiness?.batchId === batchId ? serverReadiness : mergeActivationBlockers(getActivationBlockers(batch, user), complianceGaps))
-      : { blocking: [], warnings: [] };
-
   const region = (batch?.market_region || "GLOBAL") as MarketRegion;
   const isIndia = region === "INDIA";
   const isEU = region === "EU";
@@ -954,9 +906,10 @@ export function useBatchDetail(batchId: string, pathname: string) {
     setConfirmCert,
 
     // Compliance
-    complianceScore,
-    complianceGaps,
+    complianceScore: complianceFailed ? null : compliance?.compliance_score ?? null,
+    complianceGaps: complianceFailed ? [] : compliance?.compliance_gaps ?? [],
     complianceLoading,
+    publicationAssessment,
 
     // Anchors
     anchors,
@@ -996,7 +949,6 @@ export function useBatchDetail(batchId: string, pathname: string) {
     fetchBatch,
     fetchPassports,
     fetchAnchors,
-    fetchCompliance,
     handleUploadComplete,
     handlePageChange,
     handleDownloadQR,
@@ -1019,9 +971,7 @@ export function useBatchDetail(batchId: string, pathname: string) {
     handleAnchorCertificate,
 
     // Helpers
-    getCertificateExpiry,
     getAnchorForCertType,
-    getActivationBlockers,
   };
 }
 

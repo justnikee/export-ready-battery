@@ -27,101 +27,23 @@ func NewAlertService(repo repository.RepositoryInterface, emailService *EmailSer
 	}
 }
 
-// CheckCertificateExpiries scans all batches and creates alerts for certificates
-// expiring within the given warning window (default 30 days).
-func (s *AlertService) CheckCertificateExpiries(ctx context.Context, warningWindowDays int) error {
+// CheckCertificateReviews creates reminders for active batches using the shared calendar policy.
+func (s *AlertService) CheckCertificateReviews(ctx context.Context, warningWindowDays int) error {
 	if warningWindowDays <= 0 {
-		warningWindowDays = 30
+		warningWindowDays = models.CertificateReviewWindowDays
 	}
-
-	offset := 0
-	limit := 500
-	now := time.Now()
-	warningCutoff := now.AddDate(0, 0, warningWindowDays)
-
-	for {
-		batches, err := s.repo.ListAllBatches(ctx, "", limit, offset)
+	alerts, err := s.repo.CreateCertificateReviewAlerts(ctx, time.Now(), warningWindowDays)
+	if err != nil {
+		return fmt.Errorf("failed to create certificate review alerts: %w", err)
+	}
+	for _, alert := range alerts {
+		tenantID, err := uuid.Parse(alert.TenantID)
 		if err != nil {
-			return fmt.Errorf("failed to list batches for expiry check: %w", err)
+			slog.Error("Invalid tenant ID on certificate review alert", "alert_id", alert.ID)
+			continue
 		}
-		if len(batches) == 0 {
-			break
-		}
-
-		for _, batch := range batches {
-			if batch.Status != "ACTIVE" {
-				continue
-			}
-
-			checks := []struct {
-				date     string
-				certName string
-				validity int // months
-			}{
-				{batch.Specs.BISCertificateIssueDate, "BIS IS 16046", 24},
-				{batch.Specs.UN383TestDate, "UN38.3", 24},
-				{batch.Specs.IEC62133TestDate, "IEC 62133", 36},
-				{batch.Specs.MSDSIssueDate, "MSDS", 36},
-			}
-
-			for _, check := range checks {
-				if check.date == "" {
-					continue
-				}
-
-				issueDate, err := time.Parse("2006-01-02", check.date)
-				if err != nil {
-					continue
-				}
-
-				expiryDate := issueDate.AddDate(0, check.validity, 0)
-				if expiryDate.After(warningCutoff) {
-					continue // not within warning window
-				}
-
-				daysUntil := int(expiryDate.Sub(now).Hours() / 24)
-				resourceID := batch.ID.String()
-
-				// Deduplicate: don't create the same alert within 7 days
-				exists, err := s.repo.HasRecentAlert(ctx, batch.TenantID, "CERTIFICATE_EXPIRY", &resourceID, 7*24*time.Hour)
-				if err != nil || exists {
-					continue
-				}
-
-				title := fmt.Sprintf("%s document review due soon", check.certName)
-				if daysUntil <= 0 {
-					title = fmt.Sprintf("%s document review due", check.certName)
-				}
-				message := fmt.Sprintf("Batch '%s' — review %s by %s based on its recorded date (%s). Check the source document for any stated expiry.",
-					batch.BatchName, check.certName, expiryDate.Format("2006-01-02"), check.date)
-
-				alert := &models.TenantAlert{
-					ID:           uuid.New().String(),
-					TenantID:     batch.TenantID.String(),
-					AlertType:    "CERTIFICATE_EXPIRY",
-					Severity:     "WARNING",
-					Title:        title,
-					Message:      message,
-					ResourceType: "BATCH",
-					ResourceID:   &resourceID,
-					CreatedAt:    now,
-				}
-
-				if err := s.repo.CreateAlert(ctx, alert); err != nil {
-					slog.Error("failed to create certificate expiry alert", "batch", batch.ID, "error", err)
-					continue
-				}
-
-				s.sendAlertEmail(ctx, batch.TenantID, alert)
-			}
-		}
-
-		offset += len(batches)
-		if len(batches) < limit {
-			break
-		}
+		s.sendAlertEmail(ctx, tenantID, alert)
 	}
-
 	return nil
 }
 

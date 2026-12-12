@@ -13,8 +13,10 @@ export const queryKeys = {
     workspaceBatchDrafts: (tenantId: string, offset?: number) =>
         offset === undefined ? ['workspaceBatchDrafts', tenantId] as const : ['workspaceBatchDrafts', tenantId, offset] as const,
     batchPublication: (tenantId: string, batchId: string) => ['batchPublication', tenantId, batchId] as const,
+    batchCompliance: (workspace: string, batchId: string) => ['batchCompliance', workspace, batchId] as const,
     traceability: (tenantId: string, kind: string, value: string, page: number) =>
         ['traceability', tenantId, kind, value, page] as const,
+    batchReadinessPreview: (workspace: string, payload: string) => ["batchReadinessPreview", workspace, payload] as const,
     releaseEvidence: (workspace: string, kind?: "batch" | "pack", id?: string, page?: number) =>
         kind === undefined ? ['releaseEvidence', workspace] as const : ['releaseEvidence', workspace, kind, id, page] as const,
     batteryModels: (tenantId: string, page?: number) =>

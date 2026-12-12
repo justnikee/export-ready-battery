@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -15,40 +12,15 @@ import (
 
 	"github.com/anvayalabs/battery-api/internal/db"
 	"github.com/anvayalabs/battery-api/internal/models"
+	"github.com/anvayalabs/battery-api/internal/testutil"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // This fixture starts a disposable PostgreSQL cluster in a private temporary
 // directory. It never reads DATABASE_URL or connects to an existing database.
 func issuanceTestRepository(t *testing.T) *Repository {
 	t.Helper()
-	initdb, err := exec.LookPath("initdb")
-	if err != nil {
-		t.Skip("initdb unavailable: PostgreSQL issuance integration tests require local PostgreSQL")
-	}
-	pgctl, err := exec.LookPath("pg_ctl")
-	if err != nil {
-		t.Skip("pg_ctl unavailable")
-	}
-	dir, err := os.MkdirTemp("", "issuance-pg-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	data := filepath.Join(dir, "data")
-	if out, err := exec.Command(initdb, "-D", data, "-A", "trust", "-U", "postgres", "--no-locale").CombinedOutput(); err != nil {
-		t.Fatalf("initdb: %v %s", err, out)
-	}
-	if out, err := exec.Command(pgctl, "-D", data, "-l", filepath.Join(dir, "postgres.log"), "-o", fmt.Sprintf("-F -k %s -h ''", dir), "-w", "start").CombinedOutput(); err != nil {
-		t.Fatalf("start private postgres: %v %s", err, out)
-	}
-	t.Cleanup(func() { exec.Command(pgctl, "-D", data, "-m", "immediate", "-w", "stop").Run() })
-	pool, err := pgxpool.New(context.Background(), fmt.Sprintf("host=%s user=postgres dbname=postgres sslmode=disable", dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testutil.OpenPostgres(t)
 	// Minimal schema for the real production SQL, including the public projection.
 	schema := `CREATE TABLE tenants(id uuid PRIMARY KEY,company_name text NOT NULL DEFAULT 'Test',created_at timestamptz DEFAULT now(),quota_balance int DEFAULT 20,onboarding_completed bool DEFAULT true,subscription_expires_at timestamptz,bonus_seats int DEFAULT 0,data_visibility jsonb DEFAULT '{}');
  CREATE TABLE battery_tenant_profiles(tenant_id uuid PRIMARY KEY);

@@ -1,187 +1,95 @@
 "use client";
 
-import { FileCheck, AlertTriangle } from "lucide-react";
+import { FileCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import type { Batch } from "@/lib/types";
-import type { CertExpiryResult } from "../types";
 import { DashboardPanel } from "../DashboardPanel";
 
-interface CertificateStatusProps {
-  batch: Batch;
-  user?: {
-    bis_r_number?: string;
-    epr_registration_number?: string;
-    iec_code?: string;
-  } | null;
-  getCertificateExpiry: (
-    dateStr: string | undefined,
-    validityMonths: number,
-  ) => CertExpiryResult;
+export interface CertificateProfile {
+  bis_r_number?: string;
+  epr_registration_number?: string;
+  iec_code?: string;
+  bis_status?: string;
+  epr_status?: string;
 }
 
-function CertCard({
-  title,
-  result,
-  issueDate,
-  orgValue,
-  orgLabel,
-}: {
+type CertificateRecord = {
   title: string;
-  result: CertExpiryResult;
-  issueDate?: string;
-  orgValue?: string;
-  orgLabel?: string;
-}) {
-  const { status, daysRemaining } = result;
+  source: string;
+  details: string[];
+};
 
-  const statusConfig = {
-    valid: {
-      bg: "bg-emerald-500/5",
-      badge: "bg-emerald-500/10 text-emerald-500",
-      label: daysRemaining ? `Review in ${daysRemaining} days` : "Recorded",
-    },
-    warning: {
-      bg: "bg-amber-500/5",
-      badge: "bg-amber-500/10 text-amber-500",
-      label: daysRemaining ? `Review in ${daysRemaining} days` : "Review due soon",
-    },
-    expired: {
-      bg: "bg-red-500/5",
-      badge: "bg-red-500/10 text-red-500",
-      label: "Review due",
-    },
-    unset: {
-      bg: "bg-muted",
-      badge: "bg-muted text-muted-foreground",
-      label: "Not uploaded",
-    },
-  };
-
-  const config = statusConfig[status];
-
-  return (
-    <div
-      className={`p-3 rounded-md ${config.bg} flex items-center justify-between gap-3`}
-    >
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-foreground truncate">
-          {title}
-        </p>
-        {issueDate && status !== "unset" ? (
-          <p className="text-xs text-muted-foreground">
-            Issued {issueDate}
-          </p>
-        ) : orgValue ? (
-          <p className="text-xs text-emerald-500">
-            {orgLabel}: {orgValue}
-          </p>
-        ) : null}
-      </div>
-      <Badge variant="outline" className={`shrink-0 text-xs ${config.badge}`}>
-        {status === "warning" && <AlertTriangle className="h-3 w-3 mr-1" />}
-        {status === "valid" && <FileCheck className="h-3 w-3 mr-1" />}
-        {config.label}
-      </Badge>
-    </div>
-  );
+function profileReview(status?: string) {
+  switch (status) {
+    case "PENDING": return "Workspace document review pending";
+    case "VERIFIED": return "Workspace document marked verified";
+    case "REJECTED": return "Workspace document rejected";
+    case "NOT_UPLOADED": return "Workspace document missing";
+    default: return "Workspace document review unknown";
+  }
 }
 
-export function CertificateStatus({
-  batch,
-  user,
-  getCertificateExpiry,
-}: CertificateStatusProps) {
-  const s = batch.specs;
-
-  const certs = [
-    {
-      title: "BIS IS 16046",
-      date: s.bis_certificate_issue_date,
-      months: 24,
-      orgValue: user?.bis_r_number,
-      orgLabel: "BIS R-No",
-    },
-    {
-      title: "UN38.3",
-      date: s.un38_3_test_date,
-      months: 24,
-    },
-    {
-      title: "IEC 62133",
-      date: s.iec_62133_test_date,
-      months: 36,
-    },
-    {
-      title: "MSDS",
-      date: s.msds_issue_date,
-      months: 36,
-    },
-    {
-      title: "EPR Registration",
-      date: undefined,
-      months: 0,
-      orgValue: user?.epr_registration_number,
-      orgLabel: "EPR",
-    },
-    {
-      title: "IEC Code",
-      date: undefined,
-      months: 0,
-      orgValue: user?.iec_code,
-      orgLabel: "IEC",
-    },
-  ];
-
-  const hasAny = certs.some((c) => c.date || c.orgValue);
-
-  if (!hasAny) {
-    return (
-      <DashboardPanel>
-        <div className="flex items-center gap-2 mb-4">
-          <FileCheck className="h-4 w-4 text-muted-foreground" />
-          <h3 className="text-xs font-semibold text-foreground uppercase tracking-wider">
-            Certificates
-          </h3>
-        </div>
-        <p className="text-sm text-muted-foreground text-center py-4">
-          No certificates uploaded yet
-        </p>
-      </DashboardPanel>
-    );
+export function CertificateStatus({ batch, user }: { batch: Batch; user?: CertificateProfile | null }) {
+  const records: CertificateRecord[] = [];
+  for (const review of batch.certificate_reviews ?? []) {
+    records.push({
+      title: review.cert_type,
+      source: "Batch record",
+      details: review.recorded_on && review.review_due_on
+        ? [`${review.date_label} ${review.recorded_on}`, `Review due ${review.review_due_on} · ${review.review_months} months from recorded date`]
+        : ["Recorded date could not be read"],
+    });
+  }
+  if (user?.bis_r_number?.trim()) {
+    records.push({ title: "BIS Registration", source: "Workspace profile", details: [user.bis_r_number, profileReview(user.bis_status)] });
+  }
+  if (user?.epr_registration_number?.trim()) {
+    records.push({ title: "EPR Registration", source: "Workspace profile", details: [user.epr_registration_number, profileReview(user.epr_status)] });
+  }
+  if (user?.iec_code?.trim()) {
+    records.push({ title: "IEC Code", source: "Workspace profile", details: [user.iec_code] });
+  }
+  for (const title of new Set(batch.specs.certifications ?? [])) {
+    const declaration = batch.specs.certification_declarations?.[title];
+    const date = declaration?.at ? new Date(declaration.at) : null;
+    const attributed = declaration?.by && declaration.by !== "00000000-0000-0000-0000-000000000000"
+      && date && Number.isFinite(date.getTime());
+    records.push({
+      title,
+      source: attributed ? "Operator declaration" : "Recorded claim",
+      details: [attributed ? `Declared ${date.toISOString().slice(0, 10)} UTC` : "Declaration attribution unavailable"],
+    });
   }
 
   return (
     <DashboardPanel>
-      <div className="flex items-center gap-2 mb-4">
-        <FileCheck className="h-4 w-4 text-muted-foreground" />
-        <h3 className="text-xs font-semibold text-foreground uppercase tracking-wider">
-          Certificate Tracker
-        </h3>
-      </div>
-      <div className="space-y-2">
-        {certs.map((cert) => {
-          const hasDate = !!cert.date;
-          const hasOrg = !!cert.orgValue;
-          if (!hasDate && !hasOrg) return null;
-
-          const result = hasDate
-            ? getCertificateExpiry(cert.date, cert.months)
-            : hasOrg
-              ? { status: "valid" as const, expiryDate: null, daysRemaining: null }
-              : { status: "unset" as const, expiryDate: null, daysRemaining: null };
-
-          return (
-            <CertCard
-              key={cert.title}
-              title={cert.title}
-              result={result}
-              issueDate={cert.date}
-              orgValue={cert.orgValue}
-              orgLabel={cert.orgLabel}
-            />
-          );
-        })}
-      </div>
+      <h3 className="mb-4 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-foreground">
+        <FileCheck aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
+        Certificate records
+      </h3>
+      {batch.certificate_reviews == null && (
+        <p className="mb-3 text-xs text-muted-foreground">Batch review dates are unavailable.</p>
+      )}
+      {records.length === 0 ? (
+        <p className="py-4 text-center text-sm text-muted-foreground">No certificate records available.</p>
+      ) : (
+        <>
+          <p className="mb-3 text-xs text-muted-foreground">
+            Stated expiry is unavailable here. Review reminders use the recorded dates. Registry lookup results appear in Registry.
+          </p>
+          <ul className="space-y-2">
+            {records.map(({ title, source, details }) => (
+              <li key={`${source}:${title}`} className="flex flex-wrap items-start justify-between gap-2 rounded-md bg-muted p-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground">{title}</p>
+                  {details.map((detail) => <p key={detail} className="break-words text-xs text-muted-foreground">{detail}</p>)}
+                </div>
+                <Badge variant="outline" className="text-xs">{source}</Badge>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </DashboardPanel>
   );
 }

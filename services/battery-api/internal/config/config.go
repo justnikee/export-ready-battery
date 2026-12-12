@@ -46,6 +46,9 @@ type Config struct {
 	// Sent as X-Admin-API-Key. Never use tenant OWNER JWT for these endpoints.
 	AdminAPIKey string
 
+	// Deployment opt-in for direct, server-side Tally connections.
+	TallyLiveSyncEnabled bool
+
 	// AI / LLM Configuration
 	GroqAPIKey   string // Free tier LLM for datasheet parsing & NL batch creation
 	GeminiAPIKey string // Free tier LLM fallback provider
@@ -144,12 +147,12 @@ func Load() (*Config, error) {
 		RazorpayKeyID:     getEnv("RAZORPAY_KEY_ID", ""),
 		RazorpayKeySecret: getEnv("RAZORPAY_KEY_SECRET", ""),
 		// OAuth
-		GoogleClientID:        getEnv("GOOGLE_CLIENT_ID", ""),
-		GoogleClientSecret:    getEnv("GOOGLE_CLIENT_SECRET", ""),
-		MicrosoftClientID:     getEnv("MICROSOFT_CLIENT_ID", ""),
-		MicrosoftClientSecret: getEnv("MICROSOFT_CLIENT_SECRET", ""),
-		FrontendURL:           getEnv("FRONTEND_URL", getEnv("BASE_URL", "http://localhost:3000")),
-		CORSOrigins:           parseOrigins(corsOrigins),
+		GoogleClientID:         getEnv("GOOGLE_CLIENT_ID", ""),
+		GoogleClientSecret:     getEnv("GOOGLE_CLIENT_SECRET", ""),
+		MicrosoftClientID:      getEnv("MICROSOFT_CLIENT_ID", ""),
+		MicrosoftClientSecret:  getEnv("MICROSOFT_CLIENT_SECRET", ""),
+		FrontendURL:            getEnv("FRONTEND_URL", getEnv("BASE_URL", "http://localhost:3000")),
+		CORSOrigins:            parseOrigins(corsOrigins),
 		RegulatorAPIKey:        getEnv("REGULATOR_API_KEY", ""),
 		AdminAPIKey:            getEnv("ADMIN_API_KEY", ""),
 		GroqAPIKey:             getEnv("GROQ_API_KEY", ""),
@@ -162,6 +165,8 @@ func Load() (*Config, error) {
 		RegistryWorkerCount:    parseInt(getEnv("REGISTRY_WORKER_COUNT", "3")),
 		RegistryWorkerInterval: parseDuration(getEnv("REGISTRY_WORKER_INTERVAL", "30s")),
 		RegistryAsyncEnabled:   getEnv("REGISTRY_ASYNC_ENABLED", "true") == "true",
+
+		TallyLiveSyncEnabled: getEnv("TALLY_LIVE_SYNC_ENABLED", "false") == "true",
 	}, nil
 }
 

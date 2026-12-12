@@ -296,32 +296,45 @@ func (h *Handler) ActivateBatch(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, "Failed to retrieve tenant details")
 		return
 	}
-	compliance := h.batchService.ValidateActivation(batch, tenant)
+	tree, err := h.repo.GetComponentTreeByBatch(r.Context(), batchID, tenantID)
+	if err != nil {
+		respondIssuanceError(w, err)
+		return
+	}
+	batch.Specs.Components = convertComponentTree(tree)
+	compliance := h.assessBatchPublication(batch, tenant)
 	if !compliance.Valid {
 		respondJSON(w, http.StatusForbidden, map[string]interface{}{
-			"error":    "Compliance requirements missing or invalid. Activation blocked.",
-			"missing":  compliance.Missing,
-			"errors":   compliance.Errors,
-			"warnings": compliance.Warnings,
+			"error":     "Compliance requirements missing or invalid. Activation blocked.",
+			"missing":   compliance.Missing,
+			"readiness": compliance.Readiness,
+			"errors":    compliance.Errors,
+			"warnings":  compliance.Warnings,
 		})
 		return
 	}
 
 	// Re-validate and freeze the current data under the same lock as metering.
+	var lockedAssessment *services.BatchReadiness
 	balance, err := h.repo.ActivateBatchAtomic(r.Context(), batchID, tenantID, func(lockedBatch *models.Batch, lockedTenant *models.Tenant, tree []*repository.ComponentTreeNode) (json.RawMessage, error) {
 		if reviewed.PassportCount != nil && (*reviewed.PassportCount != lockedBatch.TotalPassports ||
 			*reviewed.QuotaBalance != lockedTenant.QuotaBalance) {
 			return nil, fmt.Errorf("%w: passport count or credit balance changed. Review publication again", repository.ErrIssuanceChanged)
 		}
 		lockedBatch.Specs.Components = convertComponentTree(tree)
-		result := h.batchService.ValidateActivation(lockedBatch, lockedTenant)
+		result := h.assessBatchPublication(lockedBatch, lockedTenant)
+		lockedAssessment = &result.Readiness
 		if !result.Valid {
 			return nil, repository.ErrIssuanceChanged
 		}
 		return h.issuanceSnapshot(r.Context(), lockedBatch, lockedTenant, tree)
 	})
 	if err != nil {
-		respondIssuanceError(w, err)
+		if errors.Is(err, repository.ErrIssuanceChanged) && lockedAssessment != nil && lockedAssessment.Status == "blocked" {
+			respondJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "readiness": lockedAssessment})
+		} else {
+			respondIssuanceError(w, err)
+		}
 		return
 	}
 
@@ -349,6 +362,7 @@ func (h *Handler) ActivateBatch(w http.ResponseWriter, r *http.Request) {
 
 	respondJSON(w, http.StatusOK, map[string]interface{}{
 		"message":       "Batch activated successfully",
+		"readiness":     lockedAssessment,
 		"batch_id":      batchID,
 		"quota_balance": balance,
 	})

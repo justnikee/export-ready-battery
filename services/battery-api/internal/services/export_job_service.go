@@ -443,7 +443,10 @@ func (s *ExportJobService) getBatchData(ctx context.Context, batchID, tenantID u
 	}
 
 	// Get tenant
-	tenantQuery := `SELECT id, company_name, address, logo_url, support_email, website FROM tenants WHERE id = $1`
+	tenantQuery := `
+		SELECT id, company_name, COALESCE(address, ''), COALESCE(logo_url, ''),
+		       COALESCE(support_email, ''), COALESCE(website, '')
+		FROM tenants WHERE id = $1`
 	tenant := &models.Tenant{}
 	err = s.db.QueryRow(ctx, tenantQuery, tenantID).Scan(
 		&tenant.ID, &tenant.CompanyName, &tenant.Address, &tenant.LogoURL, &tenant.SupportEmail, &tenant.Website,

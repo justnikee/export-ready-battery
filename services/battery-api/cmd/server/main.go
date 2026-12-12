@@ -65,8 +65,8 @@ func main() {
 	// Start background anchor upgrade ticker (every 30 minutes)
 	jobs.StartAnchorUpgradeTicker(repo, 30*time.Minute)
 
-	// Start Tally ERP live sync ticker (every 5 minutes)
-	tally.StartSyncTicker(repo, 5*time.Minute)
+	// Start the Tally ERP live sync ticker only when the deployment enables it.
+	tally.StartSyncTicker(repo, 5*time.Minute, cfg.TallyLiveSyncEnabled)
 
 	// Initialize alert service (shared across handlers and background jobs)
 	alertService := services.NewAlertService(repo, authEmailService)
@@ -861,7 +861,7 @@ func main() {
 
 	// Tally ERP integration
 	tallyHandler := tally.NewHandler(repo)
-	tallySyncHandler := tally.NewSyncHandler(repo)
+	tallySyncHandler := tally.NewSyncHandler(repo, cfg.TallyLiveSyncEnabled)
 	mux.Handle("POST /api/v1/integrations/tally/import", featWrite(services.FeatureDeveloper, http.HandlerFunc(tallyHandler.Import)))
 	mux.Handle("GET /api/v1/integrations/tally/history", feat(services.FeatureDeveloper, http.HandlerFunc(tallyHandler.History)))
 	mux.Handle("GET /api/v1/integrations/tally/sync-config", feat(services.FeatureDeveloper, http.HandlerFunc(tallySyncHandler.GetConfig)))
@@ -875,9 +875,7 @@ func main() {
 	// REGULATORY INTELLIGENCE (Phase E)
 	// ============================================
 	mux.Handle("GET /api/v1/regulatory/sources", feat(services.FeatureRegulatory, http.HandlerFunc(h.ListRegulatorySources)))
-	mux.Handle("POST /api/v1/regulatory/sources", feat(services.FeatureRegulatory, middleware.RequireRole("OWNER", "ADMIN")(http.HandlerFunc(h.CreateRegulatorySource))))
-	mux.Handle("PUT /api/v1/regulatory/sources/{id}", feat(services.FeatureRegulatory, middleware.RequireRole("OWNER", "ADMIN")(http.HandlerFunc(h.UpdateRegulatorySource))))
-	mux.Handle("POST /api/v1/regulatory/sources/{id}/fetch", feat(services.FeatureRegulatory, middleware.RequireRole("OWNER", "ADMIN")(http.HandlerFunc(h.ForceFetchRegulatorySource))))
+	registerRegulatorySourceManagement(mux, adminKeyAuth, h)
 	mux.Handle("GET /api/v1/regulatory/items", feat(services.FeatureRegulatory, http.HandlerFunc(h.ListRegulatoryItems)))
 	mux.Handle("GET /api/v1/regulatory/alerts", feat(services.FeatureRegulatory, http.HandlerFunc(h.GetRegulatoryAlerts)))
 	mux.Handle("GET /api/v1/regulatory/alerts/unread-count", feat(services.FeatureRegulatory, http.HandlerFunc(h.GetRegulatoryAlertUnreadCount)))
@@ -988,6 +986,13 @@ func main() {
 
 	deps.Close()
 	slog.Info("Server exited gracefully")
+}
+
+// registerRegulatorySourceManagement protects writes to the shared source catalog.
+func registerRegulatorySourceManagement(mux *http.ServeMux, auth *middleware.AdminAPIKey, h *handlers.Handler) {
+	mux.Handle("POST /api/v1/regulatory/sources", auth.Protect(http.HandlerFunc(h.CreateRegulatorySource)))
+	mux.Handle("PUT /api/v1/regulatory/sources/{id}", auth.Protect(http.HandlerFunc(h.UpdateRegulatorySource)))
+	mux.Handle("POST /api/v1/regulatory/sources/{id}/fetch", auth.Protect(http.HandlerFunc(h.ForceFetchRegulatorySource)))
 }
 
 // corsMiddleware adds CORS headers for Next.js frontend

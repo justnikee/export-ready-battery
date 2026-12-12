@@ -5,9 +5,19 @@ Source of truth for security/perf detail: [`docs/BATTERY_SECURITY_PERFORMANCE_AU
 
 **Legend:** `todo` · `doing` · `done` · `blocked`
 
+**Stabilization · local gate complete.** Full candidate review, both app builds, preflight and native migrations through `000119` passed. [Commit review](sessions/2026-12-12-stabilization-commit-review.md).
+
 ---
 
 ## Security (battery)
+
+**Stabilization release review · 12 Dec.** Template isolation verified on `041ca9a`. Platform-only source management, default-off Tally live sync and the reviewed Next.js patch versions passed local checks. Regulatory destination policy and operator audit attribution remain open. Direct Tally egress review remains open for any future deployment that enables it. [Verification](sessions/2026-12-12-stabilization-security-fixes.md).
+
+**Publication and exports · 12 Dec.** Migration `000117` closes the async export enum gap. Public reads handle missing historical passport identifiers and export workers handle missing workspace profile and audit event fields. All six added formats and QR ZIP passed local worker and download checks. [Verification and rollback behavior](sessions/2026-12-12-stabilization-publication-integrity-fixes.md).
+
+**Synthetic demo and recovery · 12 Dec.** The browser journey and isolated database and object recovery passed. The rehearsal covered the application and a local storage adapter. Hosted backup scheduling, provider settings and restore times still need separate evidence. [Rehearsal](sessions/2026-12-12-stabilization-demo-recovery.md).
+
+**Staged readiness and certificate provenance · complete locally.** The interactive lifecycle shares server readiness. Certificates use one UTC review calendar across the batch UI, notifications and analytics. Current private evidence flags changes to its linked model or the latest release and captures the exact model revision context of revalidation. [Verified scope](sessions/2026-12-12-stabilization-step-5-complete.md).
 
 | ID | Status | Title | Primary surfaces | Done when |
 |----|--------|-------|------------------|-----------|

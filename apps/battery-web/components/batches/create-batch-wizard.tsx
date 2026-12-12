@@ -497,7 +497,8 @@ export function CreateBatchWizard({ onBatchCreated, resumeDraftId, onResumeHandl
       "casingCostImported", "casingCostDomestic", "labourOverheadCost",
       "dvaSource", "auditedDva", "pliCompliant", "batteryCategory",
       "carbonFootprint", "expectedLifetime", "warrantyMonths",
-      "manufacturingStartDate", "manufacturingEndDate",
+      "manufacturingStartDate", "manufacturingEndDate", "modelRevisionId",
+      "docUploadUrl", "uploadedFileUrl", "chemistry", "capacity",
     ],
   });
   useEffect(() => {
@@ -512,9 +513,10 @@ export function CreateBatchWizard({ onBatchCreated, resumeDraftId, onResumeHandl
         const payload = buildValidationPayload(currentValues, user);
         const result = await batchValidation.mutateAsync(payload);
         if (cancelled) return;
-        if (result.errors && result.errors.length > 0) {
+        const issues = result.readiness?.issues.filter((issue) => issue.status === "blocking") ?? result.errors ?? [];
+        if (issues.length > 0) {
           const mapped: Record<string, string> = {};
-          result.errors.forEach((err) => {
+          issues.forEach((err) => {
             const formPath = mapBackendFieldToFormPath(err.field);
             mapped[formPath] = err.message;
           });
@@ -537,6 +539,11 @@ export function CreateBatchWizard({ onBatchCreated, resumeDraftId, onResumeHandl
   // user has already reached — surfacing errors for fields on future steps
   // before the user has even seen them is just noise.
   useEffect(() => {
+    for (const field of Object.keys(methods.getValues()) as (keyof BatchFormData)[]) {
+      if (methods.getFieldState(field).error?.type === "backend" && !backendValidationErrors[field]) {
+        methods.clearErrors(field);
+      }
+    }
     Object.entries(backendValidationErrors).forEach(([path, message]) => {
       if (getStepForField(path) > step) return;
       methods.setError(path as keyof BatchFormData, { type: "backend", message });
@@ -831,7 +838,7 @@ export function CreateBatchWizard({ onBatchCreated, resumeDraftId, onResumeHandl
       deleteDraftSlot(tenantId, currentDraftId);
       setWizardOpen(false);
       void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBatchDrafts(tenantId) });
-      toast.success("Draft saved to the workspace. Resume it from Batches.");
+      toast.success(saved.readiness?.status === "ready" ? "Draft saved to the workspace. Resume it from Batches." : "Draft saved to the workspace.");
     } catch (error) {
       toast.error(await getApiErrorMessage(error, "Could not save the workspace draft. Your form is still open."));
       void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBatchDrafts(tenantId) });
@@ -1056,7 +1063,7 @@ export function CreateBatchWizard({ onBatchCreated, resumeDraftId, onResumeHandl
                         onFillFromProfile={handleFillComplianceFromProfile}
                       />
                     )}
-                    {step === 2 && <StepReview buildPayload={(data) => buildValidationPayload(data, user)} onJumpToStep={setStep} aiFilledFields={aiFilledFields} iecError={iecError} />}
+                    {step === 2 && <StepReview workspace={user ? `${user.tenant_id}:${user.id}` : ""} buildPayload={(data) => buildValidationPayload(data, user)} onJumpToStep={setStep} aiFilledFields={aiFilledFields} iecError={iecError} />}
                   </div>
                 </div>
 

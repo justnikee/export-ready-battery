@@ -813,6 +813,18 @@ func (m *MockRepository) GetRecentBatches(ctx context.Context, tenantID uuid.UUI
 	return args.Get(0).([]*models.BatchSummary), args.Error(1)
 }
 
+func (m *MockRepository) ListBatchCertificateReviews(ctx context.Context, tenantID, batchID uuid.UUID) ([]models.CertificateReview, error) {
+	args := m.Called(ctx, tenantID, batchID)
+	reviews, _ := args.Get(0).([]models.CertificateReview)
+	return reviews, args.Error(1)
+}
+
+func (m *MockRepository) CreateCertificateReviewAlerts(ctx context.Context, asOf time.Time, windowDays int) ([]*models.TenantAlert, error) {
+	args := m.Called(ctx, asOf, windowDays)
+	alerts, _ := args.Get(0).([]*models.TenantAlert)
+	return alerts, args.Error(1)
+}
+
 func (m *MockRepository) GetAnalyticsOverview(ctx context.Context, tenantID uuid.UUID, productType models.ProductType) (*models.AnalyticsOverview, error) {
 	args := m.Called(ctx, tenantID, productType)
 	if args.Get(0) == nil {
@@ -2213,6 +2225,12 @@ func (m *MockRepository) CheckReleaseEvidenceBatch(ctx context.Context, tenantID
 
 func (m *MockRepository) AppendReleaseEvidence(ctx context.Context, tenantID uuid.UUID, evidence models.ReleaseEvidenceRevision, expected int) error {
 	return m.Called(ctx, tenantID, evidence, expected).Error(0)
+}
+
+func (m *MockRepository) AppendReleaseEvidenceRevalidation(ctx context.Context, tenantID, batchID, revisionID uuid.UUID, review models.ReleaseEvidenceRevalidation) (models.ReleaseEvidenceRevalidation, error) {
+	args := m.Called(ctx, tenantID, batchID, revisionID, review)
+	item, _ := args.Get(0).(models.ReleaseEvidenceRevalidation)
+	return item, args.Error(1)
 }
 
 func (m *MockRepository) ListReleaseEvidence(ctx context.Context, tenantID, subjectID uuid.UUID, byPack bool, limit, offset int) ([]models.ReleaseEvidenceRevision, error) {

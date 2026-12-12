@@ -3,7 +3,6 @@ package repository
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/anvayalabs/battery-api/internal/models"
@@ -19,6 +18,7 @@ func (r *Repository) GetAnalyticsOverview(ctx context.Context, tenantID uuid.UUI
 		AlertSeverityBreakdown: make(map[string]int),
 	}
 
+	asOf := time.Now().UTC().Format(time.DateOnly)
 	g, gctx := errgroup.WithContext(ctx)
 
 	// 1. Compliance trend — average compliance_score by week for last 12 weeks
@@ -31,21 +31,21 @@ func (r *Repository) GetAnalyticsOverview(ctx context.Context, tenantID uuid.UUI
 		return nil
 	})
 
-	// 2. Certificate expiry summary
+	// 2. Certificate review summary
 	g.Go(func() error {
-		certs, err := r.certificateExpirySummary(gctx, tenantID, productType)
+		certs, err := r.certificateReviewSummary(gctx, tenantID, productType, asOf)
 		if err != nil {
-			return fmt.Errorf("certificate expiry failed: %w", err)
+			return fmt.Errorf("certificate review summary failed: %w", err)
 		}
 		overview.CertificateExpiry = certs
 		return nil
 	})
 
-	// 2b. Certificate expiry details (per-batch drill-down)
+	// 2b. Certificate review details (per-batch drill-down)
 	g.Go(func() error {
-		certDetails, err := r.expiringCertificatesDetails(gctx, tenantID, productType)
+		certDetails, err := r.certificateReviewDetails(gctx, tenantID, productType, asOf)
 		if err != nil {
-			return fmt.Errorf("certificate expiry details failed: %w", err)
+			return fmt.Errorf("certificate review details failed: %w", err)
 		}
 		overview.ExpiringCertificates = certDetails
 		return nil
@@ -153,58 +153,35 @@ func (r *Repository) complianceTrend(ctx context.Context, tenantID uuid.UUID, pr
 	return points, rows.Err()
 }
 
-func (r *Repository) certificateExpirySummary(ctx context.Context, tenantID uuid.UUID, productType models.ProductType) ([]models.CertExpirySummary, error) {
-	now := time.Now()
-	cutoff30 := now.AddDate(0, 0, 30)
-	cutoff7 := now.AddDate(0, 0, 7)
-
-	checks := []struct {
-		dateField string
-		certName  string
-		validity  int // months
-	}{
-		{"specs->>'bis_certificate_issue_date'", "BIS IS 16046", 24},
-		{"specs->>'un38_3_test_date'", "UN38.3", 24},
-		{"specs->>'iec_62133_test_date'", "IEC 62133", 36},
-		{"specs->>'msds_issue_date'", "MSDS", 36},
-	}
-
-	subqueries := make([]string, len(checks))
-	for i, check := range checks {
-		subqueries[i] = fmt.Sprintf(`
-			SELECT %d AS ord, '%s' AS cert_type,
-				COUNT(*) FILTER (WHERE (%s)::date + INTERVAL '%d months' <= $3 AND (%s)::date + INTERVAL '%d months' > $2) AS expiring_30d,
-				COUNT(*) FILTER (WHERE (%s)::date + INTERVAL '%d months' <= $3 AND (%s)::date + INTERVAL '%d months' > $4) AS expiring_7d,
-				COUNT(*) FILTER (WHERE (%s)::date + INTERVAL '%d months' <= $2) AS expired
-			FROM public.batches
-			WHERE tenant_id = $1
-				AND status = 'ACTIVE'
-				AND ($5 = '' OR product_type = $5)
-				AND %s != ''`,
-			i, check.certName,
-			check.dateField, check.validity, check.dateField, check.validity,
-			check.dateField, check.validity, check.dateField, check.validity,
-			check.dateField, check.validity,
-			check.dateField)
-	}
-
-	query := fmt.Sprintf(`
-		SELECT cert_type, expiring_30d, expiring_7d, expired
-		FROM (%s) combined
-		ORDER BY ord
-	`, strings.Join(subqueries, " UNION ALL "))
-
-	rows, err := r.db.Pool.Query(ctx, query, tenantID, now, cutoff30, cutoff7, productType)
+func (r *Repository) certificateReviewSummary(ctx context.Context, tenantID uuid.UUID, productType models.ProductType, asOf string) ([]models.CertExpirySummary, error) {
+	const query = `
+		WITH counts AS (
+			SELECT review.field,
+				count(*) FILTER (WHERE review.days_until_review BETWEEN 8 AND $4) AS within_30d,
+				count(*) FILTER (WHERE review.days_until_review BETWEEN 1 AND 7) AS within_7d,
+				count(*) FILTER (WHERE review.days_until_review <= 0) AS due
+			FROM public.batches b
+			CROSS JOIN LATERAL public.certificate_review_schedule(b.specs, $3::text::date) review
+			WHERE b.tenant_id=$1 AND b.status='ACTIVE' AND b.deleted_at IS NULL
+				AND ($2='' OR b.product_type=$2)
+			GROUP BY review.field
+		)
+		SELECT policy.cert_type, COALESCE(c.within_30d, 0), COALESCE(c.within_7d, 0), COALESCE(c.due, 0)
+		FROM public.certificate_review_schedule('{}', $3::text::date) WITH ORDINALITY policy
+		LEFT JOIN counts c ON c.field=policy.field
+		ORDER BY policy.ordinality
+	`
+	rows, err := r.db.Pool.Query(ctx, query, tenantID, productType, asOf, models.CertificateReviewWindowDays)
 	if err != nil {
-		return nil, fmt.Errorf("certificate expiry query failed: %w", err)
+		return nil, err
 	}
 	defer rows.Close()
 
-	results := make([]models.CertExpirySummary, 0, len(checks))
+	results := make([]models.CertExpirySummary, 0, 4)
 	for rows.Next() {
 		var s models.CertExpirySummary
 		if err := rows.Scan(&s.CertType, &s.Expiring30d, &s.Expiring7d, &s.Expired); err != nil {
-			return nil, fmt.Errorf("certificate expiry scan failed: %w", err)
+			return nil, err
 		}
 		results = append(results, s)
 	}
@@ -408,23 +385,17 @@ func (r *Repository) GetActionFeed(ctx context.Context, tenantID uuid.UUID) ([]m
 	query := `
 		SELECT type, title, batch_id, severity, due_date
 		FROM (
-			-- 1. Cert Expiry
-			SELECT 
+			-- 1. Certificate review
+			SELECT
 				'CERT_EXPIRY' AS type,
-				'Certificate ' || cert_type || ' for Batch ' || batch_name || ' is due for review' AS title,
-				id AS batch_id,
+				'Certificate ' || review.cert_type || ' for Batch ' || b.batch_name || ' is due for review' AS title,
+				b.id AS batch_id,
 				'WARNING' AS severity,
-				expiry_date AS due_date
-			FROM (
-				SELECT id, batch_name, 'BIS IS 16046' AS cert_type, (specs->>'bis_certificate_issue_date')::date + INTERVAL '24 months' AS expiry_date FROM public.batches WHERE tenant_id = $1 AND status = 'ACTIVE' AND specs->>'bis_certificate_issue_date' != ''
-				UNION ALL
-				SELECT id, batch_name, 'UN38.3' AS cert_type, (specs->>'un38_3_test_date')::date + INTERVAL '24 months' AS expiry_date FROM public.batches WHERE tenant_id = $1 AND status = 'ACTIVE' AND specs->>'un38_3_test_date' != ''
-				UNION ALL
-				SELECT id, batch_name, 'IEC 62133' AS cert_type, (specs->>'iec_62133_test_date')::date + INTERVAL '36 months' AS expiry_date FROM public.batches WHERE tenant_id = $1 AND status = 'ACTIVE' AND specs->>'iec_62133_test_date' != ''
-				UNION ALL
-				SELECT id, batch_name, 'MSDS' AS cert_type, (specs->>'msds_issue_date')::date + INTERVAL '36 months' AS expiry_date FROM public.batches WHERE tenant_id = $1 AND status = 'ACTIVE' AND specs->>'msds_issue_date' != ''
-			) certs
-			WHERE expiry_date <= NOW() + INTERVAL '30 days'
+				review.review_due_on::timestamp AT TIME ZONE 'UTC' AS due_date
+			FROM public.batches b
+			CROSS JOIN LATERAL public.certificate_review_schedule(b.specs, $2::text::date) review
+			WHERE b.tenant_id=$1 AND b.status='ACTIVE' AND b.deleted_at IS NULL
+				AND review.days_until_review <= $3
 
 			UNION ALL
 
@@ -479,7 +450,7 @@ func (r *Repository) GetActionFeed(ctx context.Context, tenantID uuid.UUID) ([]m
 		) actions
 		ORDER BY severity DESC, due_date ASC
 	`
-	rows, err := r.db.Pool.Query(ctx, query, tenantID)
+	rows, err := r.db.Pool.Query(ctx, query, tenantID, time.Now().UTC().Format(time.DateOnly), models.CertificateReviewWindowDays)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query action feed: %w", err)
 	}
@@ -555,27 +526,17 @@ func (r *Repository) GetDGFTValue(ctx context.Context, tenantID uuid.UUID) (*mod
 	return summary, nil
 }
 
-func (r *Repository) expiringCertificatesDetails(ctx context.Context, tenantID uuid.UUID, productType models.ProductType) ([]models.ExpiringCertDetail, error) {
-	query := `
-		SELECT 
-			id AS batch_id,
-			batch_name,
-			cert_type,
-			expiry_date,
-			EXTRACT(day from (expiry_date - NOW()))::int AS days_left
-		FROM (
-			SELECT id, batch_name, 'BIS IS 16046' AS cert_type, (specs->>'bis_certificate_issue_date')::date + INTERVAL '24 months' AS expiry_date FROM public.batches WHERE tenant_id = $1 AND status = 'ACTIVE' AND ($2 = '' OR product_type = $2) AND specs->>'bis_certificate_issue_date' != ''
-			UNION ALL
-			SELECT id, batch_name, 'UN38.3' AS cert_type, (specs->>'un38_3_test_date')::date + INTERVAL '24 months' AS expiry_date FROM public.batches WHERE tenant_id = $1 AND status = 'ACTIVE' AND ($2 = '' OR product_type = $2) AND specs->>'un38_3_test_date' != ''
-			UNION ALL
-			SELECT id, batch_name, 'IEC 62133' AS cert_type, (specs->>'iec_62133_test_date')::date + INTERVAL '36 months' AS expiry_date FROM public.batches WHERE tenant_id = $1 AND status = 'ACTIVE' AND ($2 = '' OR product_type = $2) AND specs->>'iec_62133_test_date' != ''
-			UNION ALL
-			SELECT id, batch_name, 'MSDS' AS cert_type, (specs->>'msds_issue_date')::date + INTERVAL '36 months' AS expiry_date FROM public.batches WHERE tenant_id = $1 AND status = 'ACTIVE' AND ($2 = '' OR product_type = $2) AND specs->>'msds_issue_date' != ''
-		) certs
-		WHERE expiry_date <= NOW() + INTERVAL '30 days'
-		ORDER BY days_left ASC
+func (r *Repository) certificateReviewDetails(ctx context.Context, tenantID uuid.UUID, productType models.ProductType, asOf string) ([]models.ExpiringCertDetail, error) {
+	const query = `
+		SELECT b.id, b.batch_name, review.cert_type, review.review_due_on::timestamp AT TIME ZONE 'UTC',
+			review.days_until_review, to_char(review.review_due_on, 'YYYY-MM-DD')
+		FROM public.batches b
+		CROSS JOIN LATERAL public.certificate_review_schedule(b.specs, $3::text::date) review
+		WHERE b.tenant_id=$1 AND b.status='ACTIVE' AND b.deleted_at IS NULL AND ($2='' OR b.product_type=$2)
+			AND review.days_until_review <= $4
+		ORDER BY review.days_until_review, b.id, review.field
 	`
-	rows, err := r.db.Pool.Query(ctx, query, tenantID, productType)
+	rows, err := r.db.Pool.Query(ctx, query, tenantID, productType, asOf, models.CertificateReviewWindowDays)
 	if err != nil {
 		return nil, err
 	}
@@ -584,7 +545,7 @@ func (r *Repository) expiringCertificatesDetails(ctx context.Context, tenantID u
 	var results []models.ExpiringCertDetail
 	for rows.Next() {
 		var d models.ExpiringCertDetail
-		if err := rows.Scan(&d.BatchID, &d.BatchName, &d.CertType, &d.ExpiryDate, &d.DaysLeft); err != nil {
+		if err := rows.Scan(&d.BatchID, &d.BatchName, &d.CertType, &d.ExpiryDate, &d.DaysLeft, &d.ReviewDueOn); err != nil {
 			return nil, err
 		}
 		results = append(results, d)

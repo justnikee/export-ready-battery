@@ -37,6 +37,7 @@ type RepositoryInterface interface {
 	// release_evidence.go
 	CheckReleaseEvidenceBatch(ctx context.Context, tenantID, batchID uuid.UUID) error
 	AppendReleaseEvidence(ctx context.Context, tenantID uuid.UUID, evidence models.ReleaseEvidenceRevision, expected int) error
+	AppendReleaseEvidenceRevalidation(ctx context.Context, tenantID, batchID, revisionID uuid.UUID, review models.ReleaseEvidenceRevalidation) (models.ReleaseEvidenceRevalidation, error)
 	ListReleaseEvidence(ctx context.Context, tenantID, subjectID uuid.UUID, byPack bool, limit, offset int) ([]models.ReleaseEvidenceRevision, error)
 	GetReleaseEvidenceDownload(ctx context.Context, tenantID, revisionID uuid.UUID) (models.ReleaseEvidenceRevision, error)
 	// traceability.go
@@ -185,6 +186,8 @@ type RepositoryInterface interface {
 	GetRecentBatches(ctx context.Context, tenantID uuid.UUID, limit int) ([]*models.BatchSummary, error)
 
 	// analytics.go
+	ListBatchCertificateReviews(ctx context.Context, tenantID, batchID uuid.UUID) ([]models.CertificateReview, error)
+	CreateCertificateReviewAlerts(ctx context.Context, asOf time.Time, windowDays int) ([]*models.TenantAlert, error)
 	GetAnalyticsOverview(ctx context.Context, tenantID uuid.UUID, productType models.ProductType) (*models.AnalyticsOverview, error)
 	GetGapsByRegulation(ctx context.Context, tenantID uuid.UUID) ([]models.RegulationGapCount, error)
 	GetActionFeed(ctx context.Context, tenantID uuid.UUID) ([]models.ActionFeedItem, error)

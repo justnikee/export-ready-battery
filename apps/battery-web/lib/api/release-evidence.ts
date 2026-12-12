@@ -2,6 +2,24 @@ import api from "@/lib/api";
 import { prepareSupplierCache } from "@/lib/supplier-cache";
 import type { TracePage } from "./traceability";
 
+export type RevalidationOutcome = "matches_source" | "needs_follow_up";
+
+export type EvidenceModelContext = {
+  linked_revision_id: string | null;
+  linked_revision_number: number | null;
+  latest_revision_id: string | null;
+  latest_revision_number: number | null;
+};
+
+export type EvidenceRevalidation = {
+  id: string;
+  reviewer_id: string;
+  outcome: RevalidationOutcome;
+  reason: string;
+  reviewed_at: string;
+  model_context?: EvidenceModelContext | null;
+};
+
 export type ReleaseEvidence = {
   id: string;
   batch_id: string;
@@ -13,6 +31,11 @@ export type ReleaseEvidence = {
   disposition: string;
   reviewer: string;
   recorded_on: string;
+  stated_expiry_on: string | null;
+  expiry_status: "unknown" | "expired" | "within_stated_expiry";
+  latest_revalidation: EvidenceRevalidation | null;
+  current_model_context?: EvidenceModelContext | null;
+  model_revalidation_required?: boolean;
   scope: "batch" | "sampled_packs";
   sample_serials: string[];
   file_name: string;
@@ -45,4 +68,9 @@ export async function downloadReleaseEvidence(id: string, signal: AbortSignal) {
     signal,
   });
   return data;
+}
+
+export async function revalidateReleaseEvidence(id: string, outcome: RevalidationOutcome, reason: string, modelContext?: EvidenceModelContext | null) {
+  await prepareSupplierCache();
+  await api.post<EvidenceRevalidation>(`/release-evidence/${encodeURIComponent(id)}/revalidate`, { outcome, reason, model_context: modelContext });
 }

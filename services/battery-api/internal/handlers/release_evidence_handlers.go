@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -37,6 +38,7 @@ func (h *Handler) RegisterReleaseEvidenceRoutes(mux *http.ServeMux, read, write 
 	register("GET /api/v1/batches/{id}/release-evidence", read(h.listReleaseEvidence(false)))
 	register("GET /api/v1/traceability/packs/{id}/release-evidence", read(h.listReleaseEvidence(true)))
 	register("POST /api/v1/batches/{id}/release-evidence", write(http.HandlerFunc(h.appendReleaseEvidence)))
+	register("POST /api/v1/release-evidence/{id}/revalidate", write(http.HandlerFunc(h.revalidateReleaseEvidence)))
 	register("POST /api/v1/release-evidence/{id}/download", read(http.HandlerFunc(h.downloadReleaseEvidence)))
 }
 
@@ -166,6 +168,12 @@ func parseReleaseEvidenceFields(r *http.Request) (models.ReleaseEvidenceRevision
 	if date, err := time.Parse(time.DateOnly, evidence.RecordedOn); err != nil || date.Year() < 1 {
 		return evidence, 0, errors.New("Enter the record date as YYYY-MM-DD")
 	}
+	if expiry := r.PostFormValue("stated_expiry_on"); expiry != "" {
+		if date, err := time.Parse(time.DateOnly, expiry); err != nil || date.Year() < 1 {
+			return evidence, 0, errors.New("Enter the stated expiry as YYYY-MM-DD")
+		}
+		evidence.StatedExpiryOn = &expiry
+	}
 	expected, err := strconv.ParseInt(r.PostFormValue("expected_revision"), 10, 32)
 	if err != nil || expected < 0 || expected >= 2147483647 {
 		return evidence, 0, errors.New("Invalid expected revision")
@@ -207,17 +215,8 @@ func (h *Handler) downloadReleaseEvidence(w http.ResponseWriter, r *http.Request
 		respondReleaseEvidenceError(w, err)
 		return
 	}
-	if h.storageService == nil {
-		storageUnavailable(w)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-	data, err := h.storageService.DownloadPrivateFileFromBucket(ctx, complianceDocsBucket,
-		releaseEvidenceKey(scope.tenantID, evidence.BatchID, id), limits.MaxReleaseEvidenceBytes)
-	digest := sha256.Sum256(data)
-	if err != nil || len(data) != evidence.FileSize || hex.EncodeToString(digest[:]) != evidence.FileSHA256 {
-		slog.Warn("Could not verify release evidence download", "revision_id", id)
+	data, ok := h.readReleaseEvidencePDF(r.Context(), scope.tenantID, id, evidence)
+	if !ok {
 		respondError(w, http.StatusServiceUnavailable, "The release evidence file is unavailable")
 		return
 	}
@@ -227,6 +226,73 @@ func (h *Handler) downloadReleaseEvidence(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+func (h *Handler) revalidateReleaseEvidence(w http.ResponseWriter, r *http.Request) {
+	scope, ok := traceScope(w, r)
+	if !ok {
+		return
+	}
+	id, ok := releaseEvidenceID(w, r)
+	if !ok {
+		return
+	}
+	actorID, err := uuid.Parse(middleware.GetUserID(r.Context()))
+	if err != nil || actorID == uuid.Nil {
+		respondError(w, http.StatusUnauthorized, "Workspace authentication required")
+		return
+	}
+	var body struct {
+		Outcome      string                              `json:"outcome"`
+		Reason       string                              `json:"reason"`
+		ModelContext *models.ReleaseEvidenceModelContext `json:"model_context"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
+		respondError(w, http.StatusBadRequest, "Enter a revalidation outcome and reason")
+		return
+	}
+	body.Reason = strings.TrimSpace(body.Reason)
+	if (body.Outcome != "matches_source" && body.Outcome != "needs_follow_up") || !validEvidenceText(body.Reason, 500) {
+		respondError(w, http.StatusBadRequest, "Choose a revalidation outcome and enter a reason up to 500 characters")
+		return
+	}
+	evidence, err := h.repo.GetReleaseEvidenceDownload(r.Context(), scope.tenantID, id)
+	if err != nil {
+		respondReleaseEvidenceError(w, err)
+		return
+	}
+	// A follow-up may document a missing file. A positive review requires the exact stored PDF.
+	if body.Outcome == "matches_source" {
+		if _, ok := h.readReleaseEvidencePDF(r.Context(), scope.tenantID, id, evidence); !ok {
+			respondError(w, http.StatusServiceUnavailable, "The release evidence file is unavailable")
+			return
+		}
+	}
+	review, err := h.repo.AppendReleaseEvidenceRevalidation(r.Context(), scope.tenantID, evidence.BatchID, id,
+		models.ReleaseEvidenceRevalidation{ID: uuid.New(), ReviewerID: actorID, Outcome: body.Outcome, Reason: body.Reason, ModelContext: body.ModelContext})
+	if err != nil {
+		respondReleaseEvidenceError(w, err)
+		return
+	}
+	respondJSON(w, http.StatusCreated, review)
+}
+
+func (h *Handler) readReleaseEvidencePDF(ctx context.Context, tenantID, id uuid.UUID, evidence models.ReleaseEvidenceRevision) ([]byte, bool) {
+	if h.storageService == nil {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	data, err := h.storageService.DownloadPrivateFileFromBucket(ctx, complianceDocsBucket,
+		releaseEvidenceKey(tenantID, evidence.BatchID, id), limits.MaxReleaseEvidenceBytes)
+	digest := sha256.Sum256(data)
+	if err != nil || len(data) != evidence.FileSize || hex.EncodeToString(digest[:]) != evidence.FileSHA256 {
+		slog.Warn("Could not verify release evidence download", "revision_id", id)
+		return nil, false
+	}
+	return data, true
 }
 
 func releaseEvidenceKey(tenantID, batchID, id uuid.UUID) string {
@@ -253,6 +319,8 @@ func respondReleaseEvidenceError(w http.ResponseWriter, err error) {
 		respondError(w, http.StatusNotFound, "Record not found in this workspace")
 	case errors.Is(err, repository.ErrReleaseEvidenceRevision):
 		respondError(w, http.StatusConflict, "A newer revision exists. Refresh the evidence history and try again.")
+	case errors.Is(err, repository.ErrEvidenceModelChanged):
+		respondError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, repository.ErrReleaseEvidenceSample):
 		respondError(w, http.StatusBadRequest, "Each sampled serial must match exactly one pack in this batch")
 	default:

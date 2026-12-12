@@ -188,6 +188,7 @@ func TestActivateBatch_PassportMeteredQuota(t *testing.T) {
 
 	// Setup tenant and batch mock data
 	mockRepo.On("GetBatch", mock.Anything, batchID, tenantID).Return(batch, nil)
+	mockRepo.On("GetComponentTreeByBatch", mock.Anything, batchID, tenantID).Return(nil, nil)
 	mockRepo.On("GetTenant", mock.Anything, tenantID).Return(tenant, nil)
 
 	// Case 1: Batch has 5 passports, tenant has balance of 4 -> should fail with 402

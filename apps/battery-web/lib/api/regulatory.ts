@@ -56,7 +56,3 @@ export async function getRegulatorySources(activeOnly = false): Promise<Regulato
   const response = await api.get<RegulatorySourcesResponse>(`/regulatory/sources?active_only=${activeOnly}`);
   return response.data;
 }
-
-export async function forceFetchSource(sourceId: string): Promise<void> {
-  await api.post(`/regulatory/sources/${sourceId}/fetch`, {});
-}

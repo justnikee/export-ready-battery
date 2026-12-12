@@ -205,6 +205,7 @@ export interface BatchSpec {
   // EU Battery Regulation 2023/1542 - MANDATORY FIELDS
   material_composition?: MaterialComposition;
   certifications?: string[];
+  certification_declarations?: Record<string, { by: string; at: string }>;
   bis_certificate_issue_date?: string;
   un38_3_test_date?: string;
   iec_62133_test_date?: string;
@@ -235,7 +236,19 @@ export interface BatchSpec {
   gtin?: string;
 }
 
+export interface CertificateReview {
+  field: string;
+  cert_type: string;
+  date_label: string;
+  review_months: number;
+  date_status: "recorded" | "invalid";
+  recorded_on: string | null;
+  review_due_on: string | null;
+  days_until_review: number | null;
+}
+
 export interface Batch {
+  certificate_reviews?: CertificateReview[] | null;
   model_revision_id?: string;
   model_revision?: {
     model_id: string;
@@ -748,6 +761,7 @@ export interface ExpiringCertDetail {
   cert_type: string;
   expiry_date: string;
   days_left: number;
+  review_due_on?: string;
 }
 
 export interface AnalyticsOverview {

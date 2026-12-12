@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { queryKeys } from "@/hooks/use-queries";
-import { appendReleaseEvidence, downloadReleaseEvidence, listReleaseEvidence, type ReleaseEvidence } from "@/lib/api/release-evidence";
+import { appendReleaseEvidence, downloadReleaseEvidence, listReleaseEvidence, revalidateReleaseEvidence, type EvidenceModelContext, type ReleaseEvidence, type RevalidationOutcome } from "@/lib/api/release-evidence";
 import { getApiErrorMessage } from "@/lib/utils";
 
 type PanelProps = {
@@ -61,6 +61,7 @@ function ReleaseEvidenceForm({ workspace, batchId, previous, close, saved }: {
           <Label className="flex-col items-start gap-2">Record ID<Input name="record_ref" defaultValue={previous?.record_ref} readOnly={!!previous} maxLength={120} required /></Label>
           <Label className="flex-col items-start gap-2">Source revision<Input name="source_revision" maxLength={80} required /></Label>
           <Label className="flex-col items-start gap-2">Record date<Input name="recorded_on" type="date" required /></Label>
+          <Label className="flex-col items-start gap-2">Stated expiry (optional)<Input name="stated_expiry_on" type="date" /></Label>
           <Label className="flex-col items-start gap-2">Disposition<Input name="disposition" defaultValue={previous?.disposition} maxLength={120} required /></Label>
           <Label className="flex-col items-start gap-2">Reviewer<Input name="reviewer" defaultValue={previous?.reviewer} maxLength={120} required /></Label>
         </div>
@@ -92,9 +93,66 @@ function ReleaseEvidenceForm({ workspace, batchId, previous, close, saved }: {
   );
 }
 
+function EvidenceRevalidationForm({ workspace, revisionId, modelContext, close }: {
+  workspace: string;
+  revisionId: string;
+  modelContext?: EvidenceModelContext | null;
+  close: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [outcome, setOutcome] = useState<RevalidationOutcome | "">("");
+  const [error, setError] = useState("");
+  const mutation = useMutation({
+    mutationFn: (input: { outcome: RevalidationOutcome; reason: string }) =>
+      revalidateReleaseEvidence(revisionId, input.outcome, input.reason, modelContext),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.releaseEvidence(workspace) });
+      close();
+    },
+    onError: async (failure) => {
+      setError(await getApiErrorMessage(failure, "Could not record revalidation."));
+    },
+  });
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!outcome) return;
+    setError("");
+    const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+    mutation.mutate({ outcome, reason });
+  }
+
+  return (
+    <form onSubmit={submit}>
+      <fieldset disabled={mutation.isPending} className="space-y-3 rounded-md border p-3">
+        {modelContext?.latest_revision_number && (
+          <p className="text-sm">Compare the PDF with released model revision {modelContext.latest_revision_number} before recording your decision.</p>
+        )}
+        <Label className="flex-col items-start gap-2">
+          Revalidation outcome
+          <select value={outcome} required
+            onChange={(event) => setOutcome(event.target.value as RevalidationOutcome | "")}
+            className="h-9 w-full rounded-md border bg-background px-3 text-sm">
+            <option value="">Choose an outcome</option>
+            <option value="matches_source">Matches source PDF</option>
+            <option value="needs_follow_up">Needs follow-up</option>
+          </select>
+        </Label>
+        <Label className="flex-col items-start gap-2">Review reason<Input name="reason" maxLength={500} required /></Label>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" type="submit">{mutation.isPending ? "Recording…" : "Record revalidation"}</Button>
+          <Button size="sm" type="button" variant="outline" onClick={close}>Cancel</Button>
+        </div>
+      </fieldset>
+    </form>
+  );
+}
+
 export function ReleaseEvidencePanel({ workspace, kind, id, writable = false }: PanelProps) {
   const [page, setPage] = useState(0);
   const [form, setForm] = useState<{ previous: ReleaseEvidence | null }>();
+  const [reviewing, setReviewing] = useState<ReleaseEvidence>();
   const [notice, setNotice] = useState("");
   const [downloadError, setDownloadError] = useState("");
   const [downloading, setDownloading] = useState("");
@@ -102,9 +160,13 @@ export function ReleaseEvidencePanel({ workspace, kind, id, writable = false }: 
   const query = useQuery({
     queryKey: queryKeys.releaseEvidence(workspace, kind, id, page),
     queryFn: ({ signal }) => listReleaseEvidence(kind, id, page, signal),
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
   });
 
   useEffect(() => () => activeDownload.current?.abort(), []);
+  const reviewedRevision = query.data?.items.find((revision) => revision.id === reviewing?.id);
+  const reviewingCurrent = !!reviewedRevision?.current;
 
   async function download(revision: ReleaseEvidence) {
     setDownloadError("");
@@ -133,7 +195,7 @@ export function ReleaseEvidencePanel({ workspace, kind, id, writable = false }: 
     <section aria-label="Release evidence" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-medium">Release evidence</h2>
-        {writable && !form && <Button size="sm" onClick={() => { setNotice(""); setForm({ previous: null }); }}>Attach evidence</Button>}
+        {writable && !form && !reviewingCurrent && <Button size="sm" onClick={() => { setNotice(""); setForm({ previous: null }); }}>Attach evidence</Button>}
       </div>
       {notice && <p role="status" className="text-sm">{notice}</p>}
       {form && (
@@ -158,22 +220,45 @@ export function ReleaseEvidencePanel({ workspace, kind, id, writable = false }: 
                 <p className="break-words text-sm text-muted-foreground">{revision.source_system} · Source revision {revision.source_revision} · {revision.recorded_on}</p>
                 <p className="break-words text-sm">{revision.disposition} · Reviewed by {revision.reviewer}</p>
                 <p className="break-words text-sm">{revision.scope === "batch" ? "Entire batch" : `Sampled packs: ${revision.sample_serials.join(", ")}`}</p>
+                <p className="text-sm">
+                  {revision.stated_expiry_on
+                    ? `Stated expiry ${revision.stated_expiry_on} (UTC)${revision.expiry_status === "expired" ? " · Expired" : ""}`
+                    : "Stated expiry unknown"}
+                </p>
+                <p className="break-words text-sm">
+                  {revision.latest_revalidation
+                    ? `${revision.latest_revalidation.outcome === "matches_source" ? "Matches source PDF" : "Needs follow-up"} · ${revision.latest_revalidation.reviewed_at.slice(0, 10)} UTC · ${revision.latest_revalidation.reason}`
+                    : "Revalidation pending"}
+                </p>
+                {revision.model_revalidation_required && (
+                  <p className="break-words text-sm font-medium text-amber-700 dark:text-amber-400">
+                    Model revision changed. Revalidation required.
+                    {revision.current_model_context?.latest_revision_number != null &&
+                      ` Latest release: revision ${revision.current_model_context.latest_revision_number}.`}
+                  </p>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="outline" aria-label={`Download ${revision.record_ref} revision ${revision.revision}`}
                     disabled={!!downloading} onClick={() => void download(revision)}>
                     {downloading === revision.id ? "Downloading…" : "Download PDF"}
                   </Button>
-                  {writable && !form && revision.current && (
-                    <Button size="sm" variant="outline" onClick={() => { setNotice(""); setForm({ previous: revision }); }}>Add revision</Button>
+                  {writable && !form && !reviewingCurrent && revision.current && (
+                    <>
+                      <Button size="sm" variant="outline" onClick={() => { setNotice(""); setForm({ previous: revision }); }}>Add revision</Button>
+                      <Button size="sm" variant="outline" onClick={() => setReviewing(revision)}>Revalidate</Button>
+                    </>
                   )}
                 </div>
+                {revision.current && reviewing?.id === revision.id && (
+                  <EvidenceRevalidationForm workspace={workspace} revisionId={revision.id} modelContext={reviewing.current_model_context} close={() => setReviewing(undefined)} />
+                )}
               </li>
             ))}
           </ul>
           {(page > 0 || query.data.has_more) && (
             <div className="flex gap-2">
-              <Button size="sm" variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>Previous</Button>
-              <Button size="sm" variant="outline" disabled={!query.data.has_more} onClick={() => setPage(page + 1)}>Next</Button>
+              <Button size="sm" variant="outline" disabled={!page} onClick={() => { setReviewing(undefined); setPage(page - 1); }}>Previous</Button>
+              <Button size="sm" variant="outline" disabled={!query.data.has_more} onClick={() => { setReviewing(undefined); setPage(page + 1); }}>Next</Button>
             </div>
           )}
         </>

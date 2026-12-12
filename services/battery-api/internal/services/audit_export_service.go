@@ -33,10 +33,10 @@ func NewAuditExportService(db *pgxpool.Pool) *AuditExportService {
 // joined with the passport serial number for human-readable audit rows.
 func (s *AuditExportService) getEventsByBatch(ctx context.Context, batchID uuid.UUID) ([]*models.AuditEventRow, error) {
 	query := `
-		SELECT e.id, e.passport_id, e.event_type, e.action,
-		       e.actor, e.actor_type, e.actor_role, e.actor_identifier,
-		       e.source, e.status_from, e.status_to, e.ip_address,
-		       e.metadata, e.created_at, e.hash, e.previous_hash,
+		SELECT e.id, e.passport_id, e.event_type, COALESCE(e.action, ''),
+		       COALESCE(e.actor, ''), COALESCE(e.actor_type, ''), COALESCE(e.actor_role, ''), COALESCE(e.actor_identifier, ''),
+		       COALESCE(e.source, ''), COALESCE(e.status_from, ''), COALESCE(e.status_to, ''), COALESCE(e.ip_address, ''),
+		       e.metadata, e.created_at, COALESCE(e.hash, ''), COALESCE(e.previous_hash, ''),
 		       p.serial_number
 		  FROM public.passport_events e
 		  JOIN public.passports p ON p.uuid = e.passport_id AND p.deleted_at IS NULL

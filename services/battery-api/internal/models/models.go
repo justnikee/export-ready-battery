@@ -1483,13 +1483,14 @@ type AnalyticsOverview struct {
 	AlertSeverityBreakdown map[string]int         `json:"alert_severity_breakdown"`
 }
 
-// ExpiringCertDetail holds details of certificates expiring soon for a specific batch.
+// ExpiringCertDetail provides advisory review dates. Legacy JSON keys are retained.
 type ExpiringCertDetail struct {
-	BatchID    uuid.UUID `json:"batch_id"`
-	BatchName  string    `json:"batch_name"`
-	CertType   string    `json:"cert_type"`
-	ExpiryDate time.Time `json:"expiry_date"`
-	DaysLeft   int       `json:"days_left"`
+	BatchID     uuid.UUID `json:"batch_id"`
+	BatchName   string    `json:"batch_name"`
+	CertType    string    `json:"cert_type"`
+	ReviewDueOn string    `json:"review_due_on"`
+	ExpiryDate  time.Time `json:"expiry_date"`
+	DaysLeft    int       `json:"days_left"`
 }
 
 // ComplianceTrendPoint is a single data point in the compliance trend line.

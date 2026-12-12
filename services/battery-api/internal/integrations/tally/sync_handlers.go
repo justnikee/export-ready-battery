@@ -15,12 +15,13 @@ import (
 
 // SyncHandler provides REST endpoints for Tally sync config and staging.
 type SyncHandler struct {
-	repo repository.RepositoryInterface
+	repo            repository.RepositoryInterface
+	liveSyncEnabled bool
 }
 
 // NewSyncHandler creates a new SyncHandler.
-func NewSyncHandler(repo repository.RepositoryInterface) *SyncHandler {
-	return &SyncHandler{repo: repo}
+func NewSyncHandler(repo repository.RepositoryInterface, liveSyncEnabled bool) *SyncHandler {
+	return &SyncHandler{repo: repo, liveSyncEnabled: liveSyncEnabled}
 }
 
 // GetConfig handles GET /api/v1/integrations/tally/sync-config
@@ -35,7 +36,7 @@ func (h *SyncHandler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	cfg, err := h.repo.GetTallySyncConfig(r.Context(), tenantID)
 	if err != nil {
 		respondJSON(w, http.StatusOK, map[string]interface{}{
-			"config": nil,
+			"config":  nil,
 			"enabled": false,
 		})
 		return
@@ -185,6 +186,11 @@ func (h *SyncHandler) DiscardStaging(w http.ResponseWriter, r *http.Request) {
 
 // TriggerSync handles POST /api/v1/integrations/tally/sync-trigger
 func (h *SyncHandler) TriggerSync(w http.ResponseWriter, r *http.Request) {
+	if !h.liveSyncEnabled {
+		respondError(w, http.StatusServiceUnavailable, "Tally live sync is disabled on this deployment")
+		return
+	}
+
 	tenantIDStr := middleware.GetTenantID(r.Context())
 	tenantID, err := uuid.Parse(tenantIDStr)
 	if err != nil {
@@ -195,6 +201,10 @@ func (h *SyncHandler) TriggerSync(w http.ResponseWriter, r *http.Request) {
 	cfg, err := h.repo.GetTallySyncConfig(r.Context(), tenantID)
 	if err != nil {
 		respondError(w, http.StatusBadRequest, "no sync config found")
+		return
+	}
+	if !cfg.Enabled {
+		respondError(w, http.StatusConflict, "Tally live sync is disabled for this workspace")
 		return
 	}
 

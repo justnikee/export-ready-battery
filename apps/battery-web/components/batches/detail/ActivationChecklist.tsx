@@ -171,7 +171,7 @@ export function ActivationChecklist({
                     <div className="flex items-center gap-2 text-sm text-red-500 min-w-0">
                       <span className="w-1.5 h-1.5 bg-red-500 shrink-0" />
                       <span className="truncate">
-                        {formatBlockerLabel(key)}
+                        {activationResult.labels?.[key] ?? formatBlockerLabel(key)}
                       </span>
                     </div>
                     {action && (

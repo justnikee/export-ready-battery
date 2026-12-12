@@ -43,6 +43,8 @@ Missing mock → handler tests break.
 | Cross-tenant **platform** ops | `ADMIN_API_KEY` + header `X-Admin-API-Key` (`middleware.AdminAPIKey`). Fail-closed if unset. |
 | Document verify | `POST /api/v1/admin/verify-doc` is platform-key only (ADR 004 / S-01). Not tenant OWNER. |
 | Global jobs | `POST /jobs/daily-alerts` and `POST /jobs/upgrade-anchors` are platform-key only (ADR 007 / S-03). Background tickers still run in-process. |
+| Regulatory sources | Shared source creation, updates and manual fetches require platform-key auth. Tenant catalog access is read-only and tenant alert state remains tenant-scoped. [ADR 045](decisions/045-regulatory-source-ownership-and-tally-live-sync.md) |
+| Tally live sync | Scheduled and manual sync require deployment opt-in via `TALLY_LIVE_SYNC_ENABLED=true` and a workspace config with sync enabled. Keep the flag off on shared deployments. XML import and staging stay available. [ADR 045](decisions/045-regulatory-source-ownership-and-tally-live-sync.md) |
 | Outbound webhooks | URLs must pass `ValidateOutboundWebhookURL` (no private/metadata IPs; HTTPS in production). Deliver via `NewSafeWebhookHTTPClient` only (ADR 008 / S-04). |
 | Regulator tier | Prefer DB-scoped keys (`regulator_api_keys` via admin API). Env `REGULATOR_API_KEY` is global bootstrap only. Scope tenant/market; audit all reads (ADR 016 / S-12). Data-access REGULATOR tokens must match passport tenant. Do not collapse with partner/public. |
 | Partner tier | Magic-link / data-access tokens; validate passport scope. |
@@ -96,6 +98,9 @@ Do not start textile work (`apps/textile-web`, `services/textile-api`). Battery 
 
 - Migrations append-only: new `NNNNNN_name.up.sql` + `.down.sql`.
 - Never edit an applied migration.
+- Align persisted export job types with the API and worker. Preserve queued and completed jobs when rolling back an enum expansion. [ADR 046](decisions/046-export-job-types-and-history.md)
+- Preserve stated expiry and append-only revalidation provenance on the exact private release evidence revision. Missing source expiry stays unknown. [ADR 047](decisions/047-staged-readiness-and-evidence-expiry.md)
+- Use the shared certificate review schedule for batch details, alerts and analytics. Model-aware evidence reviews must attest to the exact linked and latest released revision IDs. [ADR 048](decisions/048-certificate-review-calendar-and-model-changes.md)
 - Never run `schema-reset-*` / `schema_reset.sql` without explicit user request.
 - Never commit real `.env` / `.env.local` — only `.env.example`.
 

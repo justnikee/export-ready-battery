@@ -11,7 +11,6 @@ import {
   markRegulatoryAlertRead,
   dismissRegulatoryAlert,
   getRegulatorySources,
-  forceFetchSource,
 } from "@/lib/api/regulatory";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -91,13 +90,6 @@ export default function RegulatoryDashboardPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["regulatoryAlerts"] });
       queryClient.invalidateQueries({ queryKey: ["regulatoryAlertUnreadCount"] });
-    },
-  });
-
-  const forceFetch = useMutation({
-    mutationFn: forceFetchSource,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["regulatoryItems"] });
     },
   });
 
@@ -409,19 +401,18 @@ export default function RegulatoryDashboardPage() {
                       <TableHead className="text-xs">Interval</TableHead>
                       <TableHead className="text-xs">Status</TableHead>
                       <TableHead className="text-xs">Last Fetched</TableHead>
-                      <TableHead className="text-xs">Actions</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {sourcesQuery.isLoading ? (
                       <TableRow>
-                        <TableCell colSpan={6} className="text-center text-sm text-muted-foreground py-8">
+                        <TableCell colSpan={5} className="text-center text-sm text-muted-foreground py-8">
                           Loading...
                         </TableCell>
                       </TableRow>
                     ) : sources.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={6} className="text-center text-sm text-muted-foreground py-8">
+                        <TableCell colSpan={5} className="text-center text-sm text-muted-foreground py-8">
                           No sources configured.
                         </TableCell>
                       </TableRow>
@@ -449,18 +440,6 @@ export default function RegulatoryDashboardPage() {
                             {source.last_fetched_at
                               ? new Date(source.last_fetched_at).toLocaleString()
                               : "Never"}
-                          </TableCell>
-                          <TableCell>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="h-7 text-[10px]"
-                              onClick={() => forceFetch.mutate(source.id)}
-                              disabled={forceFetch.isPending || !source.is_active}
-                            >
-                              <RefreshCw className="h-3 w-3 mr-1" />
-                              Fetch Now
-                            </Button>
                           </TableCell>
                         </TableRow>
                       ))
